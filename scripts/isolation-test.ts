@@ -29,7 +29,8 @@ const EMAIL_A = `gv-iso-a-${RUN}@example.com`
 const EMAIL_B = `gv-iso-b-${RUN}@example.com`
 const PASSWORD = `Iso-${crypto.randomBytes(9).toString('base64url')}`
 const TICKER = 'ISOTST'
-const ENDPOINT_A = `https://push.example.invalid/gv-iso-${RUN}-a`
+// A browser push-service host: /api/push/subscribe only accepts those (lib/pushHosts.ts).
+const ENDPOINT_A = `https://fcm.googleapis.com/fcm/send/gv-iso-${RUN}-a`
 const A_KEYS = { p256dh: `iso-p256dh-${RUN}`, auth: `iso-auth-${RUN}` }
 
 type Row = { check: string; expected: string; actual: string; pass: boolean }
