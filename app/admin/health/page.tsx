@@ -1,16 +1,15 @@
 import { notFound } from 'next/navigation'
-import { getServerSession } from 'next-auth'
-import { authOptions } from '@/lib/auth'
+import { requireAdmin } from '@/lib/admin'
 import { prisma } from '@/lib/prisma'
 import { feedSnapshot, instanceStartedAt, instanceId, mergeFeeds, type FeedStats, type InstanceSummary } from '@/lib/feedHealth'
 import { DAILY_CAP } from '@/lib/gemini'
 import { MARKET_FEEDS, healthName } from '@/lib/apis/marketNews'
 import { SENSITIVITIES, sensitivityAgeDays } from '@/lib/scenario/data'
 
-// Admin-only data health page. Access is checked here, server-side, against
-// ADMIN_EMAILS (comma-separated) — not in middleware or auth config. Anyone
-// signed in but not listed gets a 404; signed-out visitors are sent to sign-in
-// by the existing middleware before reaching this page.
+// Admin-only data health page. Access is checked here, server-side, against the
+// user's DB role (lib/admin.ts) — never the email address. The middleware also
+// 404s /admin for non-admin tokens, but this check is the authority. Signed-out
+// visitors are sent to sign-in by the middleware before reaching this page.
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Data health', robots: { index: false, follow: false } }
 
@@ -21,8 +20,6 @@ const EXPECTED = [
   'Reddit', 'TheSportsDB', 'Gemini', ...MARKET_FEEDS.map(healthName),
 ]
 
-const isAdmin = (email?: string | null) =>
-  !!email && (process.env.ADMIN_EMAILS ?? '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean).includes(email.toLowerCase())
 
 const ago = (t: number | null) => {
   if (!t) return '—'
@@ -44,8 +41,7 @@ const section: React.CSSProperties = { border: '1px solid var(--border-color)', 
 const title: React.CSSProperties = { padding: '8px 10px', borderBottom: '1px solid var(--border-color)', color: 'var(--text-accent)', fontWeight: 700, fontSize: 12, letterSpacing: '0.06em' }
 
 export default async function HealthPage() {
-  const session = await getServerSession(authOptions)
-  if (!isAdmin(session?.user?.email)) notFound()
+  if (!(await requireAdmin())) notFound()
 
   // Existing rows only — this page adds reads, never writes.
   const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' })

@@ -53,10 +53,19 @@ function deny(req: NextRequest, path: string) {
   return NextResponse.redirect(signInUrl);
 }
 
+// A path is under a base only at a segment boundary: '/auth' covers '/auth/signin'
+// but not '/authors', so a future route can't become public by sharing a prefix.
+const under = (path: string, base: string) => path === base || path.startsWith(base + '/');
+
+// Admin areas. The JWT's role (refreshed from the DB by lib/auth.ts on every
+// session read) is a first gate; each page/route still checks the DB itself
+// via lib/admin.ts requireAdmin(), which is the authority.
+const isAdminPath = (path: string) => under(path, '/admin') || under(path, '/api/admin');
+
 export async function middleware(req: NextRequest) {
   const path = req.nextUrl.pathname;
 
-  if (publicExactPaths.has(path) || publicPaths.some(p => path.startsWith(p))) {
+  if (publicExactPaths.has(path) || publicPaths.some(p => under(path, p))) {
     return NextResponse.next();
   }
 
@@ -67,6 +76,11 @@ export async function middleware(req: NextRequest) {
     });
 
     if (!token) return deny(req, path);
+    if (isAdminPath(path) && token.role !== 'admin') {
+      return path.startsWith('/api/')
+        ? NextResponse.json({ error: 'Not found' }, { status: 404 })
+        : new NextResponse('Not found', { status: 404 });
+    }
 
     return NextResponse.next();
   } catch (e) {
@@ -89,6 +103,6 @@ export const config = {
      * - api/public (public Sheets API with its own key auth)
      * - api/stripe/webhook (Stripe server-to-server callback)
      */
-    '/((?!_next/static|_next/image|favicon.ico|favicon.svg|manifest.json|sw.js|api/auth|api/public|api/stripe/webhook).*)',
+    '/((?!_next/static/|_next/image|favicon.ico$|favicon.svg$|manifest.json$|sw.js$|api/auth/|api/public/|api/stripe/webhook$).*)',
   ],
 };

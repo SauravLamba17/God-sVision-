@@ -8,11 +8,24 @@ datasource db {
   directUrl = env("POSTGRES_URL_NON_POOLING")
 }
 
+enum Role {
+  user
+  admin
+}
+
 model User {
   id                String             @id @default(cuid())
   name              String?
+  // Always trim+lowercase (lib/email.ts); the DB enforces it with the CHECK
+  // constraint "User_email_lowercase" added by scripts/migrate-email-role.ts.
   email             String?            @unique
   emailVerified     DateTime?
+  // Authority for /admin and /api/admin (lib/admin.ts). Every new account is
+  // 'user'; promotion is a manual DB update, never anything the app writes.
+  role              Role               @default(user)
+  // Bumped on password reset; a session JWT carrying an older value is rejected
+  // (lib/auth.ts jwt callback), which signs out every existing session.
+  sessionVersion    Int                @default(0)
   image             String?
   password          String?            @db.Text
   plan              String             @default("free")

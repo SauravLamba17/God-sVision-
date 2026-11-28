@@ -3,11 +3,14 @@ import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { parseBody } from '@/lib/validation';
+import { normalizeEmail } from '@/lib/email';
 import { checkLimits, LIMITS, clientIp, tooManyRequests } from '@/lib/rateLimit';
 
-// Email is stored as typed (sign-in matches it exactly), so validate, don't normalize.
+// Email is normalised (trim + lowercase, lib/email.ts) before it is checked or
+// stored, so differently-cased spellings of one address are one account.
+// Any address is accepted — throwaway @example.com sign-ups are intentional.
 const Body = z.object({
-  email: z.string().email('invalid email').max(254),
+  email: z.string().trim().max(254).email('invalid email').transform(normalizeEmail),
   password: z.string().min(8, 'Password must be at least 8 characters').max(128, 'Password must be at most 128 characters'),
   name: z.string().trim().max(100).optional(),
 });

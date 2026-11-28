@@ -9,6 +9,7 @@
     "lint": "next lint",
     "db:push": "prisma db push",
     "db:generate": "prisma generate",
+    "db:migrate-email-role": "node --no-warnings --env-file=.env scripts/migrate-email-role.ts",
     "test:isolation": "node scripts/isolation-test.ts",
     "test:graph": "node scripts/graph-test.ts",
     "test:sentiment": "node scripts/sentiment-test.ts",

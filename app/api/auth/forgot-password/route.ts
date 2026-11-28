@@ -6,6 +6,7 @@ import { hashResetToken } from '@/lib/resetToken';
 import { z } from 'zod';
 import { parseBody } from '@/lib/validation';
 import { checkLimits, LIMITS, clientIp, tooManyRequests } from '@/lib/rateLimit';
+import { normalizeEmail } from '@/lib/email';
 
 const Body = z.object({ email: z.string().trim().max(254).email('Email required') });
 
@@ -33,9 +34,9 @@ async function checkRateLimit(email: string): Promise<{ allowed: boolean; retryA
   const windowStart = new Date(Date.now() - WINDOW_SECONDS * 1000);
   // One query, not count()+findFirst(): the window holds at most
   // MAX_REQUESTS_PER_HOUR rows, because we stop creating them past the limit.
-  // Insensitive match: a registered user's row stores their email as typed.
+  // Emails are stored normalised (lib/email.ts), so an exact match is enough.
   const recent = await prisma.passwordResetToken.findMany({
-    where: { email: { equals: email, mode: 'insensitive' }, createdAt: { gte: windowStart } },
+    where: { email, createdAt: { gte: windowStart } },
     orderBy: { createdAt: 'asc' },
     select: { createdAt: true },
   });
@@ -64,7 +65,7 @@ export async function POST(req: NextRequest) {
     // A malformed email is rejected before any lookup — reveals nothing about accounts.
     const parsed = await parseBody(req, Body);
     if (parsed.error) return parsed.error;
-    const email = parsed.data.email.toLowerCase();
+    const email = normalizeEmail(parsed.data.email);
 
     // Throttle BEFORE looking the account up (see checkRateLimit).
     const rateLimit = await checkRateLimit(email);
@@ -81,8 +82,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const user = await prisma.user.findFirst({
-      where: { email: { equals: email, mode: 'insensitive' } },
+    const user = await prisma.user.findUnique({
+      where: { email },
       select: { email: true },
     });
 
