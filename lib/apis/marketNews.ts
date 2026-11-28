@@ -4,6 +4,7 @@ import { getCache, readThrough } from '@/lib/cache'
 import { recordFeed } from '@/lib/feedHealth'
 import { sessionWindow } from '@/lib/evidence/engine'
 import { SKIP_SOURCES } from '@/lib/apis/tickerNews'
+import { safeHttpUrl } from '@/lib/safeUrl'
 
 // US market news for the Evidence Engine and Market Brain only (the /api/news
 // panel is unchanged). Audited Oct 2026 from a residential IP; kept only feeds
@@ -95,7 +96,7 @@ export async function parseFeed(xml: string, f: MarketFeed): Promise<MarketNewsI
       if (title.endsWith(` - ${publisher}`)) title = title.slice(0, -(publisher.length + 3))
       source = `${publisher} (Google News)`
     }
-    out.push({ title, url: it.link, source, publishedAt: new Date(published).toISOString(), feed: f.id })
+    out.push({ title, url: safeHttpUrl(it.link), source, publishedAt: new Date(published).toISOString(), feed: f.id })
     if (out.length >= f.limit) break
   }
   return out

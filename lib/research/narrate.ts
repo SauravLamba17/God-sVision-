@@ -8,21 +8,20 @@ import type { FactSheet, Sentence } from './types'
 import { AI_LABEL, AI_TIMEOUT_MS, narratable, narrateWith, proseCacheKey, validateProse } from './prose'
 import { getAIProvider } from '@/lib/ai'
 import { cachedAI } from '@/lib/aiCache'
-import { reserveGeminiCall } from '@/lib/gemini'
-import { checkLimits, LIMITS } from '@/lib/rateLimit'
+import { reserveOnDemand } from '@/lib/gemini'
 
 export interface Prose { label: string; provider: string; sentences: Sentence[]; generatedAt: number }
 const TTL_SECONDS = 3600
 
 /** AI sentences for this FactSheet, or null (not enabled, not allowed, over budget, failed or rejected). Never throws. */
-export async function narrateAnswer(fs: FactSheet, userId: string, timeoutMs = AI_TIMEOUT_MS): Promise<Prose | null> {
+export async function narrateAnswer(fs: FactSheet, userId: string, ip: string, timeoutMs = AI_TIMEOUT_MS): Promise<Prose | null> {
   if (process.env.NEXT_PHASE === 'phase-production-build' || !narratable(fs)) return null
   const provider = getAIProvider()
   if (!provider?.research) return null
   const r = await cachedAI<string>(proseCacheKey(fs), TTL_SECONDS, async () => {
     const out = await narrateWith(fs, {
-      // Per-user share first, so a capped user never spends the shared budget.
-      reserve: async () => (await checkLimits([LIMITS.aiUser(userId)])).ok && (await reserveGeminiCall('ondemand')),
+      // Same gate as every on-demand AI call: user + IP share, then the global cap.
+      reserve: async () => (await reserveOnDemand(userId, ip)).ok,
       call: prompt => provider.research!(prompt),
       timeoutMs,
     })

@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user?.stripeCustomerId) return NextResponse.json({ error: 'No billing account found' }, { status: 404, headers: PRIVATE });
 
-  const origin = req.headers.get('origin') ?? 'http://localhost:3001';
+  const origin = process.env.NEXTAUTH_URL ?? new URL(req.url).origin;
   const portalSession = await stripe.billingPortal.sessions.create({
     customer: user.stripeCustomerId,
     return_url: `${origin}/pricing`,

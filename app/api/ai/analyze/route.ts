@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { geminiFlash, reserveGeminiCall } from '@/lib/gemini';
+import { geminiFlash, reserveOnDemand } from '@/lib/gemini';
 import { z } from 'zod';
 import { parseBody, shortText } from '@/lib/validation';
-import { checkLimits, LIMITS, limiterId, tooManyRequests } from '@/lib/rateLimit';
+import { limiterId, clientIp, tooManyRequests } from '@/lib/rateLimit';
 
 // `ticker` is really the subject: a symbol or a panel name ("Correlation Matrix").
 // `data` is the panel's own snapshot — any JSON, but bounded so a caller can't
@@ -31,10 +31,10 @@ export async function POST(req: NextRequest) {
     if (parsed.error) return parsed.error;
     const { ticker, context, mode, data } = parsed.data;
 
-    // Per-user share of the on-demand budget, then the global budget.
-    const rl = await checkLimits([LIMITS.aiUser(await limiterId(req))]);
-    if (!rl.ok) return tooManyRequests(rl.retryAfter, 'AI requests today (your share of the shared daily AI quota)');
-    if (!(await reserveGeminiCall('ondemand'))) {
+    // Per-user and per-IP share of the on-demand budget, then the global budget (lib/gemini.ts).
+    const rl = await reserveOnDemand(await limiterId(req), clientIp(req));
+    if (!rl.ok && rl.reason === 'user') return tooManyRequests(rl.retryAfter ?? 3600, 'AI requests today (your share of the shared daily AI quota)');
+    if (!rl.ok) {
       return NextResponse.json({ error: 'AI daily quota reached — try again after midnight Pacific time.' }, { status: 429 });
     }
 

@@ -1,5 +1,6 @@
 import 'server-only'
 import { readThrough } from '@/lib/cache'
+import { safeHttpUrl } from '@/lib/safeUrl'
 import { trackedFetch as fetch } from '@/lib/feedHealth' // records feed health; same fetch semantics
 
 // Per-ticker headlines from Google News RSS search (free, keyless), for the
@@ -38,7 +39,7 @@ async function fetchTickerNews(name: string, market: 'US' | 'IN', after: string,
     const source = decode(/<source[^>]*>([\s\S]*?)<\/source>/.exec(b)?.[1] ?? '')
     let title = decode(/<title>([\s\S]*?)<\/title>/.exec(b)?.[1] ?? '')
     if (source && title.endsWith(` - ${source}`)) title = title.slice(0, -(source.length + 3)) // "Headline - Reuters"
-    const url = decode(/<link>([\s\S]*?)<\/link>/.exec(b)?.[1] ?? '')
+    const url = safeHttpUrl(decode(/<link>([\s\S]*?)<\/link>/.exec(b)?.[1] ?? ''))
     const published = new Date(decode(/<pubDate>([\s\S]*?)<\/pubDate>/.exec(b)?.[1] ?? ''))
     // No valid publish time → skip (it can't be placed in a session window).
     if (title && url && !isNaN(published.getTime()) && !SKIP_SOURCES.test(source)) out.push({ title, url, source: source || 'Google News', publishedAt: published.toISOString() })

@@ -38,9 +38,9 @@ export type GeminiKind = 'scheduled' | 'ondemand';
 export const DAILY_CAP: Record<GeminiKind, number> = { scheduled: 10, ondemand: 8 };
 
 /** Atomically counts one call against today's budget; false once it's spent. */
-export async function reserveGeminiCall(kind: GeminiKind): Promise<boolean> {
+export async function reserveGeminiCall(kind: GeminiKind, prefix = 'gemini_budget'): Promise<boolean> {
   const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
-  const key = `gemini_budget:${day}:${kind}`;
+  const key = `${prefix}:${day}:${kind}`;
   try {
     const rows = await prisma.$queryRaw<{ value: string }[]>`
       INSERT INTO "CachedData" ("key", "value", "updatedAt", "expiresAt")
@@ -55,17 +55,39 @@ export async function reserveGeminiCall(kind: GeminiKind): Promise<boolean> {
   }
 }
 
-async function guard(kind: GeminiKind, limiterId?: string) {
+export type OnDemandResult = { ok: true } | { ok: false; reason: 'user' | 'global'; retryAfter?: number };
+
+/**
+ * The ONE gate for every on-demand AI call (⚡ AI panel, per-stock analyst,
+ * research prose): the user's daily share and their IP's daily share first —
+ * so a capped user, or many free accounts from one network, never spend the
+ * shared budget — then the global on-demand cap. `user` may be 'user:<id>' or
+ * the raw id (LIMITS.aiUser treats both the same). `prefix` exists for tests.
+ */
+export async function reserveOnDemand(user: string, ip?: string, prefix?: string): Promise<OnDemandResult> {
+  const limits = [LIMITS.aiUser(user), ...(ip ? [LIMITS.aiIp(ip)] : [])];
+  const rl = await checkLimits(limits);
+  if (!rl.ok) return { ok: false, reason: 'user', retryAfter: rl.retryAfter };
+  if (!(await reserveGeminiCall('ondemand', prefix))) return { ok: false, reason: 'global' };
+  return { ok: true };
+}
+
+async function guard(kind: GeminiKind, limiterId?: string, ip?: string) {
   if (!geminiFlash) throw new Error('GEMINI_API_KEY not configured');
   assertNotBuilding();
-  // Per-user share first, so a capped user can't spend the shared budget.
-  if (limiterId && !(await checkLimits([LIMITS.aiUser(limiterId)])).ok) throw new Error('Per-user daily AI limit reached');
+  if (kind === 'ondemand') {
+    // An on-demand call with no user to charge is refused, never charged to the shared pool alone.
+    if (!limiterId) throw new Error('On-demand AI needs a user');
+    const r = await reserveOnDemand(limiterId, ip);
+    if (!r.ok) throw new Error(r.reason === 'user' ? 'Per-user daily AI limit reached' : 'Gemini daily ondemand budget reached');
+    return;
+  }
   if (!(await reserveGeminiCall(kind))) throw new Error(`Gemini daily ${kind} budget reached`);
 }
 
-/** `limiterId` (from lib/rateLimit limiterId) counts on-demand calls against that user's daily share. */
-export async function geminiGenerate(prompt: string, systemPrompt?: string, kind: GeminiKind = 'ondemand', limiterId?: string): Promise<string> {
-  await guard(kind, limiterId);
+/** On-demand calls are charged to `limiterId` (lib/rateLimit limiterId) and `ip` via reserveOnDemand. */
+export async function geminiGenerate(prompt: string, systemPrompt?: string, kind: GeminiKind = 'ondemand', limiterId?: string, ip?: string): Promise<string> {
+  await guard(kind, limiterId, ip);
   if (!geminiFlash) throw new Error('GEMINI_API_KEY not configured');
   try {
     const fullPrompt = systemPrompt

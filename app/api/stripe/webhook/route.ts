@@ -16,48 +16,48 @@ export async function POST(req: NextRequest) {
   try {
     event = stripe.webhooks.constructEvent(body, sig, webhookSecret);
   } catch (err: any) {
-    return NextResponse.json({ error: `Webhook error: ${err.message}` }, { status: 400 });
+    console.error('[Stripe webhook] Signature check failed:', err.message);
+    return NextResponse.json({ error: 'Invalid signature' }, { status: 400 });
   }
 
+  // Users are matched by the Stripe customer id saved at checkout — never by
+  // email, which is user-typed and was case-sensitive. Each handler SETS the
+  // plan (no increments), so a redelivered event is harmless.
+  const setPlan = (customer: string | Stripe.Customer | Stripe.DeletedCustomer | null, plan: 'pro' | 'free') => {
+    const id = typeof customer === 'string' ? customer : customer?.id;
+    return id ? prisma.user.updateMany({ where: { stripeCustomerId: id }, data: { plan } }) : null;
+  };
   try {
     switch (event.type) {
       case 'checkout.session.completed': {
         const session = event.data.object as Stripe.Checkout.Session;
         const userId = session.metadata?.userId;
-        if (userId) {
-          await prisma.user.update({ where: { id: userId }, data: { plan: 'pro' } });
+        // Only a completed, paid (or no-payment-needed) checkout upgrades the plan.
+        const paid = session.status === 'complete' && (session.payment_status === 'paid' || session.payment_status === 'no_payment_required');
+        const customerId = typeof session.customer === 'string' ? session.customer : session.customer?.id;
+        if (userId && paid && customerId) {
+          // The customer must be the one checkout created for this user.
+          await prisma.user.updateMany({ where: { id: userId, stripeCustomerId: customerId }, data: { plan: 'pro' } });
         }
         break;
       }
       case 'customer.subscription.deleted': {
-        const sub = event.data.object as Stripe.Subscription;
-        const customer = await stripe.customers.retrieve(sub.customer as string) as Stripe.Customer;
-        if (customer.email) {
-          await prisma.user.updateMany({ where: { email: customer.email }, data: { plan: 'free' } });
-        }
+        await setPlan((event.data.object as Stripe.Subscription).customer, 'free');
         break;
       }
       case 'invoice.payment_failed': {
-        const invoice = event.data.object as Stripe.Invoice;
-        const customer = await stripe.customers.retrieve(invoice.customer as string) as Stripe.Customer;
-        if (customer.email) {
-          await prisma.user.updateMany({ where: { email: customer.email }, data: { plan: 'free' } });
-        }
+        await setPlan((event.data.object as Stripe.Invoice).customer, 'free');
         break;
       }
       case 'customer.subscription.updated': {
         const sub = event.data.object as Stripe.Subscription;
-        const customer = await stripe.customers.retrieve(sub.customer as string) as Stripe.Customer;
-        if (customer.email) {
-          const plan = sub.status === 'active' ? 'pro' : 'free';
-          await prisma.user.updateMany({ where: { email: customer.email }, data: { plan } });
-        }
+        await setPlan(sub.customer, sub.status === 'active' ? 'pro' : 'free');
         break;
       }
     }
-  } catch (err: any) {
+  } catch (err) {
     console.error('[Stripe webhook] Handler error:', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Webhook handler failed' }, { status: 500 });
   }
 
   return NextResponse.json({ received: true });

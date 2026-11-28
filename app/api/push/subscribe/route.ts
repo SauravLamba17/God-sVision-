@@ -6,9 +6,11 @@ import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
 import { parseBody } from '@/lib/validation';
 import { checkLimits, LIMITS, tooManyRequests } from '@/lib/rateLimit';
+import { isKnownPushEndpoint } from '@/lib/pushHosts';
 
 const Body = z.object({
-  endpoint: z.string().url().startsWith('https://', 'endpoint must be https').max(2048),
+  // Only browser push services (lib/pushHosts.ts): the server later POSTs to this URL.
+  endpoint: z.string().url().max(2048).refine(isKnownPushEndpoint, 'endpoint must be a browser push service'),
   keys: z.object({ p256dh: z.string().min(1).max(256), auth: z.string().min(1).max(128) }),
 });
 
@@ -55,7 +57,8 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json({ success: true }, { headers: PRIVATE });
-  } catch (e: any) {
-    return NextResponse.json({ error: e.message }, { status: 500, headers: PRIVATE });
+  } catch (e) {
+    console.error('[push/subscribe]', e);
+    return NextResponse.json({ error: 'Could not save the push subscription' }, { status: 500, headers: PRIVATE });
   }
 }

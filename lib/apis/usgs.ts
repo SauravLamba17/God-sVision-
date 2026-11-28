@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { readThrough } from '@/lib/cache'
+import { safeHttpUrl } from '@/lib/safeUrl'
 import '@/lib/feedHealth' // registers axios feed-health interceptors
 
 export interface Earthquake {
@@ -40,7 +41,7 @@ export async function getRecentEarthquakes(minMag = 2.5, limit = 50): Promise<Ea
     depth: f.geometry.coordinates[2],
     felt: f.properties.felt,
     tsunami: f.properties.tsunami,
-    url: f.properties.url
+    url: safeHttpUrl(f.properties.url)
   }))
 }
 
@@ -63,7 +64,7 @@ export async function getSignificantEarthquakes(): Promise<Earthquake[]> {
     depth: f.geometry.coordinates[2],
     felt: f.properties.felt,
     tsunami: f.properties.tsunami,
-    url: f.properties.url
+    url: safeHttpUrl(f.properties.url)
   }))
 }
 

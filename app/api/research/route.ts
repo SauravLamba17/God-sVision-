@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { parseBody } from '@/lib/validation'
-import { checkLimits, LIMITS, tooManyRequests } from '@/lib/rateLimit'
+import { checkLimits, LIMITS, tooManyRequests, clientIp } from '@/lib/rateLimit'
 import { ResearchBody, parseQuestion } from '@/lib/research/parse'
 import { gatherFacts } from '@/lib/research/facts'
 import { composeAnswer } from '@/lib/research/answer'
@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
     const t4 = Date.now()
     // AI only for public answers, and only with enough time left to stay inside the 8 s.
     const left = TOTAL_MS - (t4 - t0) - 300
-    const prose = !fs.private && left >= 1500 ? await narrateAnswer(fs, userId, Math.min(8000, left)) : null
+    const prose = !fs.private && left >= 1500 ? await narrateAnswer(fs, userId, clientIp(req), Math.min(8000, left)) : null
     const t5 = Date.now()
     return NextResponse.json({
       answer: prose ? { ...answer, ai: prose } : answer,

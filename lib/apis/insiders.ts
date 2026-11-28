@@ -1,4 +1,5 @@
 import { getCache, setCache } from '@/lib/cache'
+import { safeHttpUrl } from '@/lib/safeUrl'
 import { trackedFetch as fetch } from '@/lib/feedHealth' // records feed health; same fetch semantics
 
 export interface InsiderTx {
@@ -85,7 +86,7 @@ function buildTxFromSummary(summary: string, link: string, updated: string, comp
     pricePerShare: price,
     totalValue: shares !== null && price !== null ? shares * price : null,
     filedDate: updated.slice(0, 10),
-    link: link.replace('-index.htm', '').replace('https://www.sec.gov', 'https://www.sec.gov'),
+    link: safeHttpUrl(link.replace('-index.htm', '')),
   }
 }
 

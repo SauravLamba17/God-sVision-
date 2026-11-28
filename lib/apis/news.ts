@@ -2,6 +2,7 @@ import axios from 'axios'
 import { readThrough } from '@/lib/cache'
 import Parser from 'rss-parser'
 import '@/lib/feedHealth' // registers axios feed-health interceptors
+import { safeHttpUrl } from '@/lib/safeUrl'
 
 const parser = new Parser({
   timeout: 10000,
@@ -174,7 +175,7 @@ async function fetchFeedCached(feed: Feed): Promise<NewsItem[]> {
         id: item.guid || item.link || (title + rawDate),
         title: title || 'Untitled',
         description,
-        url: item.link || '',
+        url: safeHttpUrl(item.link),
         source,
         category: feed.category,
         publishedAt,
@@ -213,7 +214,7 @@ export async function fetchHackerNews(): Promise<NewsItem[]> {
         id: String(r.value.data.id),
         title: r.value.data.title || '',
         description: `Score: ${r.value.data.score} — HN Discussion`,
-        url: r.value.data.url || `https://news.ycombinator.com/item?id=${r.value.data.id}`,
+        url: safeHttpUrl(r.value.data.url) || `https://news.ycombinator.com/item?id=${Number(r.value.data.id)}`,
         source: 'HackerNews',
         category: 'Tech',
         publishedAt: new Date(r.value.data.time * 1000).toISOString(),
@@ -253,7 +254,7 @@ export async function fetchRedditPosts(): Promise<NewsItem[]> {
           id: `reddit_${d.id}`,
           title: d.title,
           description: d.selftext?.slice(0, 200) || `Score: ${d.score}`,
-          url: d.url,
+          url: safeHttpUrl(d.url),
           source: `Reddit/r/${subs[i].name}`,
           category: subs[i].category,
           publishedAt: new Date(d.created_utc * 1000).toISOString(),
@@ -277,7 +278,7 @@ export async function fetchNewsAPI(category = 'business'): Promise<NewsItem[]> {
       id: a.url,
       title: a.title || '',
       description: a.description || '',
-      url: a.url,
+      url: safeHttpUrl(a.url),
       source: a.source?.name || 'NewsAPI',
       category: category.charAt(0).toUpperCase() + category.slice(1),
       publishedAt: a.publishedAt,

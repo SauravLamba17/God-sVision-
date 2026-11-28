@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
     await prisma.user.update({ where: { id: userId }, data: { stripeCustomerId: customerId } });
   }
 
-  const origin = req.headers.get('origin') ?? 'http://localhost:3001';
+  const origin = process.env.NEXTAUTH_URL ?? new URL(req.url).origin;
   const checkoutSession = await stripe.checkout.sessions.create({
     customer: customerId,
     mode: 'subscription',

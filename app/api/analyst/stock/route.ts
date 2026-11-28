@@ -7,7 +7,7 @@ import { buildStockSnapshot, matchNewsForTicker, generateSyntheticOptionsChain, 
 import { getQuoteSummary } from '@/lib/apis/yahoo'
 import { z } from 'zod'
 import { parseQuery, ticker as tickerSchema } from '@/lib/validation'
-import { limiterId } from '@/lib/rateLimit'
+import { limiterId, clientIp } from '@/lib/rateLimit'
 import { connectionsFor } from '@/lib/graph'
 import { arrow } from '@/lib/format'
 
@@ -88,7 +88,7 @@ export async function GET(req: NextRequest) {
       const cachedVerdict = await cachedAI<Verdict>(`ai:analyst-stock:${market}:${ticker.toUpperCase().slice(0, 20)}`, 6 * 3600, async () => {
         const { candles, ...snapshotForPrompt } = snapshot
         const userPrompt = `Stock snapshot:\n${JSON.stringify(snapshotForPrompt, null, 1)}\n\nRecent headlines:\n${JSON.stringify(news.map(n => n.title), null, 1)}\n\nProduce the verdict JSON now.`
-        const text = await geminiGenerate(userPrompt, SYSTEM_PROMPT, 'ondemand', uid)
+        const text = await geminiGenerate(userPrompt, SYSTEM_PROMPT, 'ondemand', uid, clientIp(req))
         return JSON.parse(text.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim())
       })
       if (cachedVerdict) {

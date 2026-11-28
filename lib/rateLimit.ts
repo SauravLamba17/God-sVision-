@@ -5,6 +5,7 @@ import { getToken } from 'next-auth/jwt'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { takeSummaryIfDue, SUMMARY_TTL_MS } from '@/lib/feedHealth'
+import { normalizeEmail } from '@/lib/email'
 
 // Fixed-window rate limits stored as counters in Postgres (CachedData), so
 // every serverless instance shares them. Used ONLY on low-volume write/auth/AI
@@ -26,7 +27,7 @@ export interface Limit {
 export type LimitResult = { ok: true } | { ok: false; retryAfter: number; bucket: string }
 
 const CLEANUP_PROBABILITY = 0.02
-const hashId = (id: string) => crypto.createHash('sha256').update(id).digest('hex').slice(0, 24)
+export const hashId = (id: string) => crypto.createHash('sha256').update(id).digest('hex').slice(0, 24)
 
 function windowOf(l: Limit, now: number): { key: string; expires: Date } {
   if (l.ptDay) {
@@ -118,11 +119,16 @@ export function clientIp(req: Request): string {
 const HOUR = 3600
 export const LIMITS = {
   signInIp:    (ip: string): Limit    => ({ bucket: 'signin-ip', id: ip, max: 20, windowSec: 15 * 60 }),
-  signInEmail: (email: string): Limit => ({ bucket: 'signin-email', id: email.toLowerCase(), max: 10, windowSec: 15 * 60 }),
-  registerIp:  (ip: string): Limit    => ({ bucket: 'register-ip', id: ip, max: 10, windowSec: HOUR }),
+  signInEmail: (email: string): Limit => ({ bucket: 'signin-email', id: normalizeEmail(email), max: 10, windowSec: 15 * 60 }),
+  // Generous on purpose: open sign-up, throwaway accounts included, must stay easy.
+  registerIp:  (ip: string): Limit    => ({ bucket: 'register-ip', id: ip, max: 20, windowSec: HOUR }),
   forgotIp:    (ip: string): Limit    => ({ bucket: 'forgot-ip', id: ip, max: 10, windowSec: HOUR }),
-  /** Per-user share of the 8/day on-demand Gemini budget — counted per actual Gemini call. */
-  aiUser:      (userId: string): Limit => ({ bucket: 'ai-user', id: userId, max: 4, windowSec: 86400, ptDay: true }),
+  resetIp:     (ip: string): Limit    => ({ bucket: 'reset-ip', id: ip, max: 20, windowSec: HOUR }),
+  /** Per-user share of the 8/day on-demand Gemini budget — counted per actual Gemini call.
+   *  Callers pass either 'user:<id>' (limiterId) or the raw id: both count as one user. */
+  aiUser:      (userId: string): Limit => ({ bucket: 'ai-user', id: userId.replace(/^user:/, ''), max: 4, windowSec: 86400, ptDay: true }),
+  /** Same share per client IP, so several free accounts from one network can't drain the budget either. */
+  aiIp:        (ip: string): Limit     => ({ bucket: 'ai-ip', id: ip, max: 4, windowSec: 86400, ptDay: true }),
   sheetsIp:    (ip: string): Limit    => ({ bucket: 'sheets-ip', id: ip, max: 5000, windowSec: HOUR }),
   sheetsKey:   (key: string): Limit   => ({ bucket: 'sheets-key', id: key, max: 2000, windowSec: HOUR }),
   backtest:    (userId: string): Limit => ({ bucket: 'backtest', id: userId, max: 30, windowSec: HOUR }),

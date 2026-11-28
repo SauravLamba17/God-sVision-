@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import { hashResetToken } from '@/lib/resetToken';
 import { z } from 'zod';
 import { parseBody } from '@/lib/validation';
+import { checkLimits, LIMITS, clientIp, tooManyRequests } from '@/lib/rateLimit';
 
 const Body = z.object({
   token: z.string().min(1, 'Token and new password required').max(200, 'Invalid or expired reset link'),
@@ -12,6 +13,10 @@ const Body = z.object({
 
 export async function POST(req: NextRequest) {
   try {
+    // Tokens are 256-bit, so this is not about guessing: it caps the bcrypt work one client can cause.
+    const rl = await checkLimits([LIMITS.resetIp(clientIp(req))]);
+    if (!rl.ok) return tooManyRequests(rl.retryAfter, 'password reset attempts');
+
     const parsed = await parseBody(req, Body);
     if (parsed.error) return parsed.error;
     const { token, newPassword } = parsed.data;
@@ -46,7 +51,9 @@ export async function POST(req: NextRequest) {
     // was never sent), so there may be no matching user.
     const updated = await prisma.user.updateMany({
       where: { email: resetToken.email },
-      data: { password: hashedPassword },
+      // Bumping sessionVersion signs out every existing session for this account
+      // (lib/auth.ts jwt callback) — a stolen cookie dies with the old password.
+      data: { password: hashedPassword, sessionVersion: { increment: 1 } },
     });
     if (updated.count !== 1) {
       return NextResponse.json({ error: 'Invalid or expired reset link' }, { status: 400 });

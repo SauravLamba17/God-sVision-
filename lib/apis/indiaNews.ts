@@ -1,5 +1,6 @@
 import { readThrough } from '@/lib/cache'
 import { INDIA_NEWS_FEEDS } from '@/lib/apis/india'
+import { safeHttpUrl } from '@/lib/safeUrl'
 import { trackedFetch as fetch } from '@/lib/feedHealth' // records feed health; same fetch semantics
 
 // India RSS headlines, cached (shared by /api/india/news and the evidence engine).
@@ -39,8 +40,8 @@ async function fetchFeed(feed: { name: string; url: string }): Promise<IndiaNews
       const rawTitle = (/<title><!\[CDATA\[([\s\S]*?)\]\]><\/title>/.exec(block)?.[1] ||
                        /<title>([\s\S]*?)<\/title>/.exec(block)?.[1] || '').trim()
       const title = decode(rawTitle.replace(/<!\[CDATA\[/g, '').replace(/\]\]>/g, '').replace(/<[^>]+>/g, '').trim())
-      const link  = decode(unwrap(/<link>(.*?)<\/link>/.exec(block)?.[1] ||
-                     /<guid>(.*?)<\/guid>/.exec(block)?.[1] || ''))
+      const link  = safeHttpUrl(decode(unwrap(/<link>(.*?)<\/link>/.exec(block)?.[1] ||
+                     /<guid>(.*?)<\/guid>/.exec(block)?.[1] || '')))
       // Livemint, NDTV Profit and The Hindu wrap pubDate in CDATA; unparsed, it
       // threw in toISOString() and the whole feed was dropped.
       const published = new Date(unwrap(/<pubDate>(.*?)<\/pubDate>/.exec(block)?.[1] || ''))

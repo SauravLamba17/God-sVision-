@@ -67,10 +67,12 @@ export async function GET() {
 
             const subs = await prisma.pushSubscription.findMany({ where: { userId: alert.userId } })
             for (const sub of subs) {
-              await sendPushNotification(
+              const r = await sendPushNotification(
                 { endpoint: sub.endpoint, keys: sub.keys as any },
-                { title: `${alert.ticker} Alert`, body: `${alert.condition} $${alert.targetPrice} triggered`, url: `/markets?ticker=${alert.ticker}` }
+                { title: `${alert.ticker} Alert`, body: `${alert.condition} ${alert.targetPrice} triggered`, url: `/markets?ticker=${alert.ticker}` }
               )
+              // Dead or wrong-key subscriptions are dropped instead of retried forever.
+              if (r.gone) await prisma.pushSubscription.delete({ where: { endpoint: sub.endpoint } }).catch(() => {})
             }
           } catch (notifyErr) {
             console.error('[Alerts] Email/push dispatch failed:', notifyErr)

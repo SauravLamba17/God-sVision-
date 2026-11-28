@@ -26,6 +26,9 @@ export default function AlertChecker() {
       } catch {}
     }
 
+    // After a VAPID key rotation, move an already-granted push subscription to the new key.
+    import('@/components/terminal/PushSubscribe').then(m => m.syncPushSubscription()).catch(() => {})
+
     // Check every 60 seconds
     checkRef.current = setInterval(check, 60000)
     return () => { if (checkRef.current) clearInterval(checkRef.current) }

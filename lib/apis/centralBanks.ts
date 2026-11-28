@@ -1,4 +1,5 @@
 import { getCache, setCache } from '@/lib/cache'
+import { safeHttpUrl } from '@/lib/safeUrl'
 import { trackedFetch as fetch } from '@/lib/feedHealth' // records feed health; same fetch semantics
 
 export interface CentralBankSpeech {
@@ -56,7 +57,7 @@ function parseRSSItems(xml: string, bankName: string): CentralBankSpeech[] {
   while ((match = itemRegex.exec(xml)) !== null) {
     const item = match[1]
     const title = (/<title[^>]*><!\[CDATA\[([\s\S]*?)\]\]><\/title>/.exec(item)?.[1] ?? /<title[^>]*>([\s\S]*?)<\/title>/.exec(item)?.[1] ?? '').trim()
-    const link = (/<link>([\s\S]*?)<\/link>/.exec(item)?.[1] ?? /<link[^>]+href="([^"]+)"/.exec(item)?.[1] ?? '').trim()
+    const link = safeHttpUrl(/<link>([\s\S]*?)<\/link>/.exec(item)?.[1] ?? /<link[^>]+href="([^"]+)"/.exec(item)?.[1] ?? '')
     // The Fed wraps pubDate in CDATA; unstripped, new Date() was Invalid and
     // toISOString() threw, which dropped the entire Fed feed.
     const dateStr = (/<pubDate>([\s\S]*?)<\/pubDate>/.exec(item)?.[1] ?? /<dc:date>([\s\S]*?)<\/dc:date>/.exec(item)?.[1] ?? '').replace(/<!\[CDATA\[|\]\]>/g, '').trim()
