@@ -3,8 +3,6 @@ import { Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google'
 import './globals.css'
 import ClientLayout from '@/components/terminal/ClientLayout'
 import { Providers } from '@/components/providers/Providers'
-import dynamic from 'next/dynamic'
-const TickerBroadcast = dynamic(() => import('@/components/terminal/TickerBroadcast'), { ssr: false })
 
 export const metadata: Metadata = {
   title: "GOD's Vision | Financial Intelligence Terminal",
@@ -35,7 +33,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body style={{ background: 'var(--bg)', color: 'var(--text)', margin: 0, padding: 0, overflow: 'hidden', height: '100vh' }}>
         <Providers>
-          <TickerBroadcast />
           <ClientLayout>
             {children}
           </ClientLayout>

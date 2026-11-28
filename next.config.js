@@ -34,16 +34,15 @@ const SECURITY_HEADERS = [
 const nextConfig = {
   poweredByHeader: false,
   compress: true,
-  swcMinify: true,
+  // A stray lockfile in the user profile made Next 15 pick the wrong workspace root.
+  outputFileTracingRoot: __dirname,
   typescript: {
     ignoreBuildErrors: true,
   },
   eslint: {
     ignoreDuringBuilds: true,
   },
-  experimental: {
-    serverComponentsExternalPackages: ['yahoo-finance2', 'prisma', '@prisma/client', 'rss-parser', 'bcryptjs'],
-  },
+  serverExternalPackages: ['yahoo-finance2', 'prisma', '@prisma/client', 'rss-parser', 'bcryptjs'],
   // No page uses next/image (all images are plain <img>), so the optimizer
   // (/_next/image) has nothing to do: turning it off removes that surface
   // (Next.js image-optimizer DoS advisory) and the remote host allow-lists.

@@ -8,6 +8,8 @@ const StatusBar = dynamic(() => import('@/components/terminal/StatusBar'), { ssr
 const CommandPalette = dynamic(() => import('@/components/terminal/CommandPalette'), { ssr: false })
 const WatchlistSidebar = dynamic(() => import('@/components/terminal/WatchlistSidebar'), { ssr: false })
 const AlertChecker = dynamic(() => import('@/components/terminal/AlertChecker'), { ssr: false })
+// Lives here, not in app/layout.tsx: Next 15 forbids `ssr: false` in Server Components.
+const TickerBroadcast = dynamic(() => import('@/components/terminal/TickerBroadcast'), { ssr: false })
 
 export default function ClientLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
@@ -21,11 +23,12 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
   const isLanding = pathname === '/'
 
   if (isGodMode || isAuthPage || isLanding) {
-    return <>{children}</>
+    return <><TickerBroadcast />{children}</>
   }
 
   return (
     <>
+      <TickerBroadcast />
       <TopBar />
       <NavBar />
       <CommandPalette />

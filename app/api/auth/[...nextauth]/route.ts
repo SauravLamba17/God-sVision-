@@ -8,7 +8,7 @@ const handler = NextAuth(authOptions);
 // Rate-limits credential sign-in attempts (per IP, and per email when the form
 // carries one) WITHOUT touching lib/auth.ts. Every other NextAuth request — GET,
 // sign-out, session, CSRF, OAuth callbacks — passes straight through unchanged.
-async function POST(req: NextRequest, ctx: { params: { nextauth: string[] } }) {
+async function POST(req: NextRequest, ctx: { params: Promise<{ nextauth: string[] }> }) {
   if (req.nextUrl.pathname.endsWith('/callback/credentials')) {
     // Read a clone so NextAuth still gets the untouched body.
     const form = await req.clone().formData().catch(() => null);

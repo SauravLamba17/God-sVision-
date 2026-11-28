@@ -6,8 +6,8 @@ import { getBrain } from '@/lib/brain'
 // live numbers from the dashboards' own short caches and re-renders the text.
 export const dynamic = 'force-dynamic'
 
-export async function GET(_req: Request, { params }: { params: { market: string } }) {
-  const market = params.market.toUpperCase()
+export async function GET(_req: Request, { params }: { params: Promise<{ market: string }> }) {
+  const market = (await params).market.toUpperCase()
   if (market !== 'US' && market !== 'IN') return NextResponse.json({ error: 'market must be us or in' }, { status: 404 })
   try {
     const data = await getBrain(market)

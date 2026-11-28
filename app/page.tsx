@@ -1,4 +1,4 @@
-import type { Metadata } from 'next'
+import type { Metadata, Viewport } from 'next'
 import { redirect } from 'next/navigation'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
@@ -23,10 +23,11 @@ const DESCRIPTION =
 
 // This page is the public root now, so it carries its own metadata rather than
 // inheriting the terminal's from the root layout.
+export const viewport: Viewport = { themeColor: '#0a0b0d' }
+
 export const metadata: Metadata = {
   title: TITLE,
   description: DESCRIPTION,
-  themeColor: '#0a0b0d',
   openGraph: {
     title: TITLE,
     description: DESCRIPTION,
