@@ -14,7 +14,7 @@
     "test:graph": "node scripts/graph-test.ts",
     "test:sentiment": "node scripts/sentiment-test.ts",
     "test:evidence": "node scripts/evidence-test.ts",
-    "secrets:staged": "gitleaks git --pre-commit --staged --redact --no-banner --config .gitleaks.toml",
+    "secrets:staged": "node scripts/secret-scan-staged.mjs",
     "test:brain": "node scripts/brain-test.ts",
     "compare:news": "node --no-warnings scripts/news-compare.ts",
     "build:sensitivities": "node --no-warnings scripts/build-sensitivities.ts",
@@ -22,7 +22,8 @@
     "test:research": "node --no-warnings scripts/research-test.ts",
     "test:redirect": "node --no-warnings scripts/redirect-test.ts",
     "test:ticker": "node --no-warnings scripts/ticker-test.ts",
-    "cameras:health": "node --no-warnings scripts/camera-health.ts"
+    "cameras:health": "node --no-warnings scripts/camera-health.ts",
+    "prepare": "node -e \"try{require('child_process').execSync('git config core.hooksPath .githooks',{stdio:'ignore'})}catch{}\""
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",

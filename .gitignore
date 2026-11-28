@@ -1,7 +1,7 @@
 node_modules/
 .next/
-.env.local
-.env
+.env*
+!.env.example
 prisma/godsvision.db
 .claude/
 tsconfig.tsbuildinfo

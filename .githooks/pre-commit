@@ -1,0 +1,3 @@
+#!/bin/sh
+# Secret check on staged changes (scripts/secret-scan-staged.mjs). Installed by `npm install` (prepare).
+exec node scripts/secret-scan-staged.mjs
