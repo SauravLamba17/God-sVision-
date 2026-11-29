@@ -7,3 +7,4 @@ prisma/godsvision.db
 tsconfig.tsbuildinfo
 TEST_PROGRESS.md
 data/scenario/.cache/
+docs/design/*.png
