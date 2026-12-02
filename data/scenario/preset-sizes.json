@@ -1,5 +1,5 @@
 {
- "generatedAt": "2026-10-15T13:48:59.943Z",
+ "generatedAt": "2026-12-02T10:37:47.426Z",
  "sizes": {
   "US": {
    "oil-up": {
@@ -7,16 +7,16 @@
     "percentile": 24.1
    },
    "oil-down": {
-    "shock": -10,
-    "percentile": -13.14
+    "shock": -15,
+    "percentile": -17.8
    },
    "rates-up": {
     "shock": 35,
-    "percentile": 37.49
+    "percentile": 35.8
    },
    "rates-down": {
-    "shock": -20,
-    "percentile": -23.2
+    "shock": -25,
+    "percentile": -26.1
    },
    "inr-weak": {
     "shock": 2,
@@ -27,8 +27,8 @@
     "percentile": 11.09
    },
    "vix-spike": {
-    "shock": 8,
-    "percentile": 8.199
+    "shock": 9,
+    "percentile": 9.116
    }
   },
   "IN": {
@@ -38,15 +38,15 @@
    },
    "oil-down": {
     "shock": -15,
-    "percentile": -15.26
+    "percentile": -17.37
    },
    "rates-up": {
     "shock": 35,
-    "percentile": 37.49
+    "percentile": 35.8
    },
    "rates-down": {
-    "shock": -20,
-    "percentile": -23.2
+    "shock": -25,
+    "percentile": -26.1
    },
    "inr-weak": {
     "shock": 2,
@@ -57,8 +57,8 @@
     "percentile": 11.09
    },
    "vix-spike": {
-    "shock": 8,
-    "percentile": 8.199
+    "shock": 9,
+    "percentile": 9.116
    }
   }
  }
