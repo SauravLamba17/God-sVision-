@@ -339,7 +339,14 @@ if (!OFFLINE) {
 
 for (const r of rows) console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.check}${r.detail ? `\n        ${r.detail}` : ''}`)
 if (live.length) console.log(`\nLive results:\n${live.join('\n')}`)
-const failed = rows.filter(r => !r.pass).length
+const failedRows = rows.filter(r => !r.pass), failed = failedRows.length
 for (const w of warnings) console.log(`WARN  ${w}`)
 console.log(`\n${rows.length - failed}/${rows.length} checks passed${warnings.length ? `, ${warnings.length} warning(s)` : ''}`)
+const summary = [
+  `${rows.length - failed}/${rows.length} checks passed — ${failed ? 'FAILED: the refreshed data is NOT committed; the last good data stays live.' : 'gate passed.'}`,
+  ...failedRows.map(r => `FAIL  ${r.check}${r.detail ? `\n        ${r.detail}` : ''}`),
+  ...warnings.map(w => `WARN  ${w}`),
+].join('\n')
+if (failed) console.log(`\nFailed checks:\n${failedRows.map(r => `  - ${r.check}${r.detail ? `: ${r.detail}` : ''}`).join('\n')}`)
+if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, '### Scenario checks and gate\n\n```\n' + summary + '\n```\n')
 process.exit(failed ? 1 : 0)
