@@ -20,6 +20,7 @@ import { signIn, cleanupAccount, CLEANUP } from './liveAccount.ts'
 
 const rows: { check: string; pass: boolean; detail: string }[] = []
 const check = (name: string, pass: boolean, detail = '') => rows.push({ check: name, pass, detail })
+const warnings: string[] = [] // reported (log + GitHub job summary), never fail the run
 const data: SensitivityData = JSON.parse(fs.readFileSync(new URL('../data/scenario/sensitivities.json', import.meta.url), 'utf8'))
 const presetSizes = JSON.parse(fs.readFileSync(new URL('../data/scenario/preset-sizes.json', import.meta.url), 'utf8'))
 const OFFLINE = process.argv.includes('--offline')
@@ -38,6 +39,28 @@ for (const market of ['US', 'IN'] as Market[]) {
   }
 }
 
+// ── Expected economic directions (used by the GATE and the oil checks) ─────────
+// Core links a refresh is judged on, and oil directions by industry. A RELIABLE link
+// against its expected sign is always a hard fail; a core link that is merely not
+// reliable this month is a warning, unless too many are (see CORE_MIN_SHARE).
+const CORE_MIN_SHARE = 0.8 // share of CORE links that must be reliable with the expected sign
+const CORE: [string, FactorId, 1 | -1][] = [
+  ['XOM', 'wti', 1], ['CVX', 'wti', 1], ['VLO', 'wti', 1], ['MPC', 'wti', 1], ['ONGC.NS', 'brent', 1],
+  ['DAL', 'wti', -1], ['UAL', 'wti', -1], ['INDIGO.NS', 'brent', -1], ['BPCL.NS', 'brent', -1],
+  ['JPM', 'us10y', 1], ['XLE', 'wti', 1], ['JETS', 'wti', -1],
+]
+// Indian refiners/marketers (BPCL) lose margin when crude rises; US refiners have tracked it.
+const OIL_BY_INDUSTRY: Record<string, 1 | -1> = { 'Integrated oil & gas': 1, 'Oil & gas exploration': 1, 'Oil refining': 1, 'Oil refining & marketing': -1, Airlines: -1 }
+const expectedSign = (sym: string, f: FactorId): 1 | -1 | undefined => {
+  const core = CORE.find(([s, k]) => s === sym && k === f)
+  if (core) return core[2]
+  if (f !== 'wti' && f !== 'brent') return undefined
+  const e = data.stocks[sym]
+  return e ? OIL_BY_INDUSTRY[e.industry ?? ''] : data.sectors[sym]?.sector === 'sector:energy' ? 1 : undefined
+}
+const fitOf = (s: string, f: FactorId) => (data.stocks[s] ?? data.sectors[s])?.factors[f]
+const describe = (s: string, f: FactorId) => { const x = fitOf(s, f) as any; return x ? `b ${x.b}, t ${x.t}, n ${x.n}, halves ${JSON.stringify(x.halves)}, ${x.reliable ? 'reliable' : 'not reliable'}${x.change ? ` (${x.change})` : ''}` : 'missing' }
+
 // ── 2. Oil sanity ────────────────────────────────────────────────────────────
 {
   const us = keep(run('US', { preset: 'oil-up' })), inn = keep(run('IN', { preset: 'oil-up' }))
@@ -54,14 +77,15 @@ for (const market of ['US', 'IN'] as Market[]) {
 
 // ── GATE: the sanity gate a data refresh must pass (monthly workflow) ──────────
 {
-  const fit = (s: string, f: string) => (data.stocks[s] ?? data.sectors[s])?.factors[f as FactorId]
-  const gate: [string, string, 1 | -1][] = [
-    ['XOM', 'wti', 1], ['CVX', 'wti', 1], ['VLO', 'wti', 1], ['MPC', 'wti', 1], ['ONGC.NS', 'brent', 1],
-    ['DAL', 'wti', -1], ['UAL', 'wti', -1], ['INDIGO.NS', 'brent', -1], ['BPCL.NS', 'brent', -1],
-    ['JPM', 'us10y', 1], ['XLE', 'wti', 1], ['JETS', 'wti', -1],
-  ]
-  const failing = gate.filter(([s, f, sign]) => { const x = fit(s, f); return !x?.reliable || Math.sign(x.b) !== sign }).map(([s, f, sign]) => `${s}/${f} expected ${sign > 0 ? '+' : '−'}: ${fit(s, f) ? `b ${fit(s, f)!.b}, t ${fit(s, f)!.t}, ${fit(s, f)!.reliable ? 'reliable' : 'not reliable'}` : 'missing'}`)
-  check('GATE: oil (XOM, CVX, VLO, MPC, ONGC +; DAL, UAL, IndiGo, BPCL −), US 10Y (JPM +), Energy fund + and airline fund − — all reliable', failing.length === 0, failing.join(' | '))
+  const links = [...Object.entries(data.stocks), ...Object.entries(data.sectors)].flatMap(([s, e]) => Object.entries(e.factors).map(([f, x]) => ({ s, f: f as FactorId, x })))
+  const against = links.filter(({ s, f, x }) => x.reliable && expectedSign(s, f) && Math.sign(x.b) !== expectedSign(s, f))
+  check(`GATE: no reliable link contradicts its expected economic direction (${links.filter(({ s, f, x }) => x.reliable && expectedSign(s, f)).length} directional links checked)`,
+    !against.length, against.map(({ s, f }) => `${s}/${f} expected ${expectedSign(s, f)! > 0 ? '+' : '−'}: ${describe(s, f)}`).join(' | '))
+  const ok = CORE.filter(([s, f, sign]) => fitOf(s, f)?.reliable && Math.sign(fitOf(s, f)!.b) === sign)
+  const notReliable = CORE.filter(c => !ok.includes(c) && !against.some(a => a.s === c[0] && a.f === c[1]))
+  for (const [s, f, sign] of notReliable) warnings.push(`core link ${s}/${f} (expected ${sign > 0 ? '+' : '−'}) not reliable this refresh: ${describe(s, f)}`)
+  check(`GATE: core coverage ${ok.length}/${CORE.length} reliable with the expected sign (need ≥ ${Math.round(CORE_MIN_SHARE * 100)}%; more drops at once means broken data)`,
+    ok.length >= CORE_MIN_SHARE * CORE.length, notReliable.map(([s, f]) => `${s}/${f}`).join(', '))
 }
 
 // ── 3. Unreliable links never produce numbers ───────────────────────────────
@@ -117,8 +141,10 @@ for (const market of ['US', 'IN'] as Market[]) for (const p of PRESETS.filter(p 
 // ── 6. Data-file integrity ───────────────────────────────────────────────────
 {
   const bad: string[] = []
+  // JSON.stringify writes NaN/Infinity as null, so a null is only allowed where the schema has one.
+  const NULLABLE = /\.(path|members|sector|industry|halves)$/
   const walk = (v: unknown, p: string): void => {
-    if (typeof v === 'number' && !Number.isFinite(v)) bad.push(`${p} = ${v}`)
+    if ((typeof v === 'number' && !Number.isFinite(v)) || (v === null && !NULLABLE.test(p))) bad.push(`${p} = ${v}`)
     else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, `${p}.${k}`)
   }
   walk(data, 'data')
@@ -137,7 +163,9 @@ for (const market of ['US', 'IN'] as Market[]) for (const p of PRESETS.filter(p 
   check(`data: all ${graphCompanies.length} graph companies and every market factor have a fit; no download failed`, !missingFactors.length && !absent.length && !((data.meta as any).failed ?? []).length,
     [missingFactors.join(', '), absent.join(', '), ((data.meta as any).failed ?? []).join('; ')].filter(Boolean).join(' | '))
   const ageDays = (Date.now() - Date.parse(data.meta.generatedAt)) / 86400_000
-  check(`data: built ${data.meta.generatedAt.slice(0, 10)} (${ageDays.toFixed(0)} days old; /admin/health warns after 45)`, ageDays >= 0 && ageDays < 45)
+  const lag = (Date.parse(data.meta.generatedAt) - Date.parse(data.meta.window.daily.end)) / 86400_000 // a stale download would end early
+  check(`data: built ${data.meta.generatedAt.slice(0, 10)} (${ageDays.toFixed(0)} days old; /admin/health warns after 45), prices to ${data.meta.window.daily.end} (${lag.toFixed(0)} days before the build; ≤ 7)`,
+    ageDays >= 0 && ageDays < 45 && lag >= 0 && lag <= 7)
 }
 
 // ── 7. Wording ───────────────────────────────────────────────────────────────
@@ -290,5 +318,6 @@ if (!OFFLINE) {
 for (const r of rows) console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.check}${r.detail ? `\n        ${r.detail}` : ''}`)
 if (live.length) console.log(`\nLive results:\n${live.join('\n')}`)
 const failed = rows.filter(r => !r.pass).length
-console.log(`\n${rows.length - failed}/${rows.length} checks passed`)
+for (const w of warnings) console.log(`WARN  ${w}`)
+console.log(`\n${rows.length - failed}/${rows.length} checks passed${warnings.length ? `, ${warnings.length} warning(s)` : ''}`)
 process.exit(failed ? 1 : 0)
