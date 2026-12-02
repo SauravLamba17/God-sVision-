@@ -61,18 +61,20 @@ const expectedSign = (sym: string, f: FactorId): 1 | -1 | undefined => {
 const fitOf = (s: string, f: FactorId) => (data.stocks[s] ?? data.sectors[s])?.factors[f]
 const describe = (s: string, f: FactorId) => { const x = fitOf(s, f) as any; return x ? `b ${x.b}, t ${x.t}, n ${x.n}, halves ${JSON.stringify(x.halves)}, ${x.reliable ? 'reliable' : 'not reliable'}${x.change ? ` (${x.change})` : ''}` : 'missing' }
 
-// ── 2. Oil sanity ────────────────────────────────────────────────────────────
+// ── 2. Oil sanity: every number shown has its expected direction (coverage is the GATE's job) ──
 {
   const us = keep(run('US', { preset: 'oil-up' })), inn = keep(run('IN', { preset: 'oil-up' }))
-  const t = (r: ScenarioResult, s: string) => r.stocks.find(i => i.symbol === s)?.total
-  const helped = ['XOM', 'CVX', 'VLO', 'MPC'].every(s => (t(us, s) ?? 0) > 0) && (t(inn, 'ONGC.NS') ?? 0) > 0
-  const hurt = ['DAL', 'UAL', 'LUV'].every(s => (t(us, s) ?? 0) < 0) && (t(inn, 'INDIGO.NS') ?? 0) < 0 && (t(inn, 'BPCL.NS') ?? 0) < 0
-  const bar = (r: ScenarioResult, id: string) => r.sectors.find(s => s.id === id || s.symbol === id)?.total ?? null
-  check('oil +20% (US, WTI): energy/refiners helped, airlines hurt; Energy (XLE) up, airlines (JETS) down', helped && hurt && (bar(us, 'sector:energy') ?? 0) > 0 && (bar(us, 'JETS') ?? 0) < 0,
-    `XOM ${t(us, 'XOM')?.toFixed(1)} VLO ${t(us, 'VLO')?.toFixed(1)} DAL ${t(us, 'DAL')?.toFixed(1)} XLE ${bar(us, 'sector:energy')?.toFixed(1)} JETS ${bar(us, 'JETS')?.toFixed(1)}`)
-  check('oil +20% (India, Brent): ONGC helped; IndiGo and BPCL hurt; Asian Paints has no reliable link, so no number (never guessed)',
-    (t(inn, 'ONGC.NS') ?? 0) > 0 && (t(inn, 'INDIGO.NS') ?? 0) < 0 && (t(inn, 'BPCL.NS') ?? 0) < 0 && t(inn, 'ASIANPAINT.NS') === undefined && inn.notEstimated.some(n => n.symbol === 'ASIANPAINT.NS'),
-    `ONGC ${t(inn, 'ONGC.NS')?.toFixed(1)} IndiGo ${t(inn, 'INDIGO.NS')?.toFixed(1)} BPCL ${t(inn, 'BPCL.NS')?.toFixed(1)}`)
+  const wrong = (r: ScenarioResult, f: FactorId) => [
+    ...r.stocks.filter(i => expectedSign(i.symbol, f) && Math.sign(i.total) !== expectedSign(i.symbol, f)).map(i => `${i.symbol} ${i.total.toFixed(1)}`),
+    ...r.sectors.filter(s => s.basis === 'fund' && s.total !== null && expectedSign(s.symbol!, f) && Math.sign(s.total) !== expectedSign(s.symbol!, f)).map(s => `${s.symbol} ${s.total!.toFixed(1)}`),
+  ]
+  const shown = (r: ScenarioResult) => [...r.stocks.filter(i => expectedSign(i.symbol, r.factor!.id)).map(i => `${i.symbol} ${i.total.toFixed(1)}`), ...r.sectors.filter(s => s.basis === 'fund' && s.total !== null).map(s => `${s.symbol} ${s.total!.toFixed(1)}`)].join(' ')
+  check('oil up (US, WTI): every producer/refiner shown is helped, every airline shown is hurt; Energy (XLE) bar up and airline fund (JETS) down when shown',
+    !wrong(us, 'wti').length, wrong(us, 'wti').join(', ') || shown(us))
+  const inUnreliable = Object.keys(data.stocks).filter(s => data.stocks[s].market === 'IN' && !data.stocks[s].factors.brent?.reliable)
+  check('oil up (India, Brent): ONGC-type producers helped, IndiGo and BPCL-type marketers hurt when shown; every stock without a reliable link is listed as not estimated, with no number (never guessed)',
+    !wrong(inn, 'brent').length && inUnreliable.every(s => inn.notEstimated.some(n => n.symbol === s) && !inn.stocks.some(i => i.symbol === s)),
+    wrong(inn, 'brent').join(', ') || `${shown(inn)}; ${inUnreliable.length} not estimated`)
 }
 
 // ── GATE: the sanity gate a data refresh must pass (monthly workflow) ──────────
@@ -99,13 +101,22 @@ for (const market of ['US', 'IN'] as Market[]) for (const p of PRESETS.filter(p 
   check(`reliability: every number comes from a reliable link (${all.length} scenarios checked)`, leaks.length === 0, leaks.slice(0, 5).join(' | '))
   // A constituent-median bar needs ≥ 3 reliable constituents; with fewer there is no bar, but the stocks still show.
   const thin = all.flatMap(r => r.sectors.filter(s => s.basis === 'median' && (s.count?.reliable ?? 0) < MIN_MEDIAN).map(s => `${r.market} ${r.title}: ${s.name} (${s.count?.reliable})`))
-  const oilIn = run('IN', { preset: 'oil-up' })
-  const energyIn = oilIn.stocks.filter(i => getEntity(i.symbol)?.sector === 'sector:energy')
-  check('sector bars: a constituent median needs ≥ 3 reliable constituents (Indian Energy, 2 reliable: no bar, ONGC and BPCL still listed)',
-    !thin.length && !oilIn.sectors.some(s => s.id === 'sector:energy') && energyIn.length > 0 && energyIn.length < MIN_MEDIAN && oilIn.sectors.some(s => s.basis === 'fund'),
-    thin.slice(0, 3).join(' | ') || energyIn.map(i => i.symbol).join(', '))
-  const r = run('IN', { preset: 'inr-weak' })
-  check('USD/INR +3% (India): no stock numbers (no reliable weekly link) but the Nifty\'s own reaction is shown', r.stocks.length === 0 && r.marketReaction?.reliable === true && (r.marketReaction.value ?? 0) < 0, r.marketReaction?.text)
+  // …and a sector without a fund gets a median bar exactly when ≥ 3 of its stocks are estimated (fewer: no bar, stocks still listed).
+  const medianWrong = all.filter(r => r.kind === 'factor').flatMap(r => [...new Set(Object.values(data.stocks).filter(e => e.market === r.market && e.sector).map(e => e.sector!))]
+    .filter(sid => !SECTOR_FUNDS.some(x => x.market === r.market && x.sector === sid && data.sectors[x.symbol]))
+    .filter(sid => { const n = r.stocks.filter(i => getEntity(i.symbol)?.sector === sid).length; return r.sectors.some(s => s.id === sid && s.basis === 'median') !== (n >= MIN_MEDIAN) })
+    .map(sid => `${r.market} ${r.title}: ${sid}`))
+  const oilIn = run('IN', { preset: 'oil-up' }), energyIn = oilIn.stocks.filter(i => getEntity(i.symbol)?.sector === 'sector:energy')
+  check(`sector bars: a constituent median needs ≥ ${MIN_MEDIAN} reliable constituents; below that no bar, the stocks still listed (e.g. Indian Energy: ${energyIn.length} estimated, ${oilIn.sectors.some(s => s.id === 'sector:energy') ? 'bar' : 'no bar'})`,
+    !thin.length && !medianWrong.length, [...thin, ...medianWrong].slice(0, 3).join(' | ') || energyIn.map(i => i.symbol).join(', '))
+  // USD/INR: whatever this month's data says, numbers only from reliable links, with the "historically … tended to" wording;
+  // the Nifty's own reaction is always shown (a number when that link is reliable — and then rupee weakness goes with a lower Nifty).
+  const r = run('IN', { preset: 'inr-weak' }), inrReliable = Object.keys(data.stocks).filter(s => data.stocks[s].market === 'IN' && data.stocks[s].factors.usdinr?.reliable)
+  const mr = r.marketReaction, nifty = data.market.IN.usdinr
+  check(`USD/INR weaker (India): stock numbers only from reliable links (${inrReliable.join(', ') || 'none this month, so no numbers'}), each "Historically, when … tended to move"; the Nifty's own reaction shown`,
+    r.stocks.map(i => i.symbol).sort().join() === inrReliable.sort().join() && r.stocks.every(i => /^Historically, when USD\/INR moved .+ tended to move /.test(i.text))
+      && !!mr?.text && (nifty?.reliable ? mr.reliable && (mr.value ?? 0) < 0 && /^Historically, when .+ the Nifty 50 tended to move /.test(mr.text) : !mr.reliable && mr.value === null),
+    [mr?.text, ...r.stocks.map(i => i.text)].join(' | '))
   const rates = run('IN', { preset: 'rates-up' })
   check('US 10Y in India mode: only reliable links, with an honest note on Indian rates', rates.stocks.every(i => data.stocks[i.symbol].factors.us10y?.reliable) && rates.notes.some(n => /Indian interest rates are not covered/.test(n)))
 }
@@ -120,8 +131,10 @@ for (const market of ['US', 'IN'] as Market[]) for (const p of PRESETS.filter(p 
     defaults.every(({ p, m, r }) => { const pct = data.factors[presetFactor(p, m)].moves20d[p.side === 'up' ? 'p95' : 'p5'], s = r.factor!.shock
       return Math.sign(s) === Math.sign(pct) && Math.abs(s) <= Math.abs(pct) && Math.abs(s) >= Math.abs(pct) / 2 && presetSizes.sizes[m][p.id].shock === s && presetSize(p, m, data.factors).shock === s && /a large 20-day move historically/.test(r.description) }),
     defaults.map(x => `${x.m} ${x.r.title}`).join(', '))
-  const b = run('US', { factor: 'us10y', shock: 100 }), c = run('US', { factor: 'wti', shock: 30 }), d = run('US', { factor: 'wti', shock: 5 })
-  check('range: custom shocks can go beyond — US 10Y +100bp and WTI +30% flagged, WTI +5% within',
+  // Shocks derived from this data's own 20-day range, so the check follows the rule, not a given month's market.
+  const m20 = (f: FactorId) => data.factors[f].moves20d
+  const b = run('US', { factor: 'us10y', shock: Math.ceil(m20('us10y').p95) + 1 }), c = run('US', { factor: 'wti', shock: Math.floor(m20('wti').p5) - 1 }), d = run('US', { factor: 'wti', shock: Math.round(m20('wti').p50) })
+  check(`range: custom shocks beyond the 5th–95th percentile are flagged (US 10Y ${b.factor!.label}, WTI ${c.factor!.label}), the median move (WTI ${d.factor!.label}) is within`,
     b.range!.beyond && c.range!.beyond && !d.range!.beyond && /Beyond historical range — estimate less reliable/.test(b.range!.text), b.range!.text)
   check('validation: WTI rejected for India, shocks above the factor limit rejected, in-range accepted',
     !!validateShock('IN', 'wti', 10) && !!validateShock('US', 'us10y', 400) && !!validateShock('US', 'vix', -41) && validateShock('US', 'us10y', -300) === null && validateShock('IN', 'brent', 60) === null)
@@ -237,25 +250,34 @@ for (const market of ['US', 'IN'] as Market[]) for (const p of PRESETS.filter(p 
 
 // ── 9. Portfolio ─────────────────────────────────────────────────────────────
 {
+  // An Indian holding with no reliable Brent link this month (Asian Paints when it has none).
+  const noLink = ['ASIANPAINT.NS', ...Object.keys(data.stocks)].find(s => data.stocks[s]?.market === 'IN' && !data.stocks[s].factors.brent?.reliable)!
   const holdings = [
     { ticker: 'XOM', quantity: 10, buyPrice: 100 }, { ticker: 'dal', quantity: 20, buyPrice: 50 }, { ticker: 'ZZZZ', quantity: 1, buyPrice: 1 },
-    { ticker: 'ONGC', quantity: 100, buyPrice: 250 }, { ticker: 'ASIANPAINT.NS', quantity: 10, buyPrice: 2500 }, { ticker: 'XOM', quantity: 5, buyPrice: 100 },
+    { ticker: 'ONGC', quantity: 100, buyPrice: 250 }, { ticker: noLink, quantity: 10, buyPrice: 2500 }, { ticker: 'XOM', quantity: 5, buyPrice: 100 },
   ]
   const p = portfolioImpact(data, { preset: 'oil-up' }, holdings, { XOM: 120, 'ONGC.NS': 300 })
   const us = p.groups.find(g => g.market === 'US')!, inn = p.groups.find(g => g.market === 'IN')!
-  const xom = p.lines.find(l => l.symbol === 'XOM')!, dal = p.lines.find(l => l.symbol === 'DAL')!, ongc = p.lines.find(l => l.symbol === 'ONGC.NS')!
+  const line = (r: typeof p, s: string) => [...r.lines, ...r.notEstimated].find(l => l.symbol === s)!
+  const xom = line(p, 'XOM'), dal = line(p, 'DAL'), ongc = line(p, 'ONGC.NS')
   check('portfolio: weighted by current value where a cached price exists (XOM 15 × 120), else by cost and labelled (DAL 20 × 50)',
     xom.weight === 1800 && xom.weightBasis === 'value' && xom.weightNote === VALUE_NOTE && dal.weight === 1000 && dal.weightBasis === 'cost' && dal.weightNote === COST_NOTE
-      && ongc.weight === 30000 && ongc.weightBasis === 'value' && us.weight === 2800 && /USD value, cost where no current price\)/.test(us.text) && /of their INR value, cost where no current price\)/.test(inn.text),
+      && ongc.weight === 30000 && ongc.weightBasis === 'value' && us.weight === 2800
+      // the mixed-basis label when a holding is estimated; the honest "none" line when this month has no reliable link
+      && [[us, 'USD', 'US'], [inn, 'INR', 'Indian']].every(([g, cur, who]: any) => g.total === null ? g.text === `None of your ${who} holdings has a reliable historical link to this scenario.` : new RegExp(`of their ${cur} value, cost where no current price\\)`).test(g.text)),
     `${us.text} | ${inn.text}`)
-  const expected = (1800 * xom.impact!.total + 1000 * dal.impact!.total) / 2800
-  check('portfolio: the US figure is the value-weighted average of its holdings (USD only, never mixed with INR)', Math.abs(us.total! - expected) < 1e-9 && us.currency === 'USD' && inn.currency === 'INR', `${us.total!.toFixed(3)} vs ${expected.toFixed(3)}`)
+  const est = [xom, dal].filter(l => l.impact), estW = est.reduce((a, l) => a + l.weight, 0)
+  const expected = estW ? est.reduce((a, l) => a + l.weight * l.impact!.total, 0) / estW : null
+  check(`portfolio: the US figure is the value-weighted average of its estimated holdings (${est.map(l => l.symbol).join(', ') || 'none'}; USD only, never mixed with INR)`,
+    (expected === null ? us.total === null : Math.abs(us.total! - expected) < 1e-9) && us.currency === 'USD' && inn.currency === 'INR', `${us.total?.toFixed(3)} vs ${expected?.toFixed(3)}`)
   const noPrices = portfolioImpact(data, { preset: 'oil-up' }, holdings)
-  check('portfolio: with no cached prices every holding is weighted by cost and says so', [...noPrices.lines, ...noPrices.notEstimated].every(l => l.weightBasis === 'cost' && l.weightNote === COST_NOTE) && noPrices.lines.find(l => l.symbol === 'XOM')!.weight === 1500)
-  check('portfolio: per-market groups in their own currency; uncovered and unreliable holdings listed as not estimated, never guessed',
-    us.currency === 'USD' && inn.currency === 'INR' && p.lines.some(l => l.symbol === 'DAL') && p.lines.some(l => l.symbol === 'ONGC.NS')
-      && p.notEstimated.some(l => l.ticker === 'ZZZZ' && /not covered/.test(l.reason!)) && p.notEstimated.some(l => l.symbol === 'ASIANPAINT.NS' && /no reliable/.test(l.reason!)) && !p.notEstimated.some(l => l.impact),
-    `${us.text} | ${inn.text}`)
+  check('portfolio: with no cached prices every holding is weighted by cost and says so', [...noPrices.lines, ...noPrices.notEstimated].every(l => l.weightBasis === 'cost' && l.weightNote === COST_NOTE) && line(noPrices, 'XOM').weight === 1500)
+  // Each covered holding is estimated exactly when its link is reliable this month; the rest are listed, never guessed.
+  const covered = [...p.lines, ...p.notEstimated].filter(l => l.symbol)
+  const misplaced = covered.filter(l => !!l.impact !== !!data.stocks[l.symbol!].factors[l.market === 'US' ? 'wti' : 'brent']?.reliable || (!l.impact && !/no reliable/.test(l.reason!))).map(l => l.symbol)
+  check(`portfolio: per-market groups in their own currency; uncovered and unreliable holdings (e.g. ${noLink}) listed as not estimated, never guessed`,
+    us.currency === 'USD' && inn.currency === 'INR' && !misplaced.length && p.notEstimated.some(l => l.ticker === 'ZZZZ' && /not covered/.test(l.reason!)) && p.notEstimated.some(l => l.symbol === noLink) && !p.notEstimated.some(l => l.impact),
+    misplaced.join(', ') || `${us.text} | ${inn.text}`)
   const ev = portfolioImpact(data, { preset: 'taiwan-chips' }, [{ ticker: 'NVDA', quantity: 1, buyPrice: 100 }, { ticker: 'JPM', quantity: 1, buyPrice: 100 }])
   check('portfolio: an event marks linked holdings with direction only', ev.lines.length === 1 && ev.lines[0].event?.direction === 'hurt' && !ev.lines[0].impact && ev.notEstimated.some(l => l.symbol === 'JPM'))
 }
@@ -301,9 +323,9 @@ if (!OFFLINE) {
       const quote = (await (await session.req('/api/stocks?ticker=XOM')).json()).data
       const pr = await session.req('/api/scenario/portfolio', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ preset: 'oil-up' }) })
       const pj = await pr.json()
-      const xom = pj.data?.lines?.find((l: any) => l.symbol === 'XOM'), all = [...(pj.data?.lines ?? []), ...(pj.data?.notEstimated ?? [])]
+      const xom = pj.data?.lines?.find((l: any) => l.symbol === 'XOM'), all = [...(pj.data?.lines ?? []), ...(pj.data?.notEstimated ?? [])], xomL = all.find((l: any) => l.symbol === 'XOM')
       check('live POST /api/scenario/portfolio: own holdings, private no-store; XOM weighted by its cached price, every line labelled by its basis',
-        pr.status === 200 && pr.headers.get('cache-control') === 'private, no-store' && xom?.impact?.total > 0 && xom.weightBasis === 'value' && Math.abs(xom.weight / (2 * quote?.regularMarketPrice) - 1) < 0.02 /* another cached list may hold a few-seconds-different price */
+        pr.status === 200 && pr.headers.get('cache-control') === 'private, no-store' && (data.stocks.XOM.factors.wti?.reliable ? xom?.impact?.total > 0 : !xom) && xomL?.weightBasis === 'value' && Math.abs(xomL.weight / (2 * quote?.regularMarketPrice) - 1) < 0.02 /* another cached list may hold a few-seconds-different price */
           && all.every((l: any) => (l.weightBasis === 'value') === /current value/.test(l.weightNote)),
         `${JSON.stringify(pj.data?.groups?.map((g: any) => g.text))} | ${all.map((l: any) => `${l.ticker}: ${l.weightNote}${l.reason ? ` (${l.reason})` : ''}`).join('; ')}`)
       live.push(`Portfolio: ${all.map((l: any) => `${l.ticker} weight ${l.weight.toFixed(2)} — ${l.weightNote}`).join('; ')} | ${pj.data?.groups?.map((g: any) => g.text).join(' | ')}`)
