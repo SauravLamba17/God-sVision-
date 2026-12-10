@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation'
 import { requireAdmin } from '@/lib/admin'
 import { prisma } from '@/lib/prisma'
 import { feedSnapshot, instanceStartedAt, instanceId, mergeFeeds, type FeedStats, type InstanceSummary } from '@/lib/feedHealth'
-import { DAILY_CAP } from '@/lib/gemini'
+import { aiConfig, budgetDay } from '@/lib/ai/config'
 import { MARKET_FEEDS, healthName } from '@/lib/apis/marketNews'
 import { SENSITIVITIES, sensitivityAgeDays } from '@/lib/scenario/data'
 
@@ -17,7 +17,7 @@ export const metadata = { title: 'Data health', robots: { index: false, follow: 
 const EXPECTED = [
   'Yahoo Finance', 'Yahoo Finance (yahoo-finance2)', 'Alpaca (IEX)', 'CoinGecko', 'NSE India', 'FRED', 'OpenSky',
   'USGS', 'WHO', 'Open-Meteo', 'OpenWeather', 'NewsAPI', 'Nasdaq', 'disease.sh', 'ISS position', 'ISS crew',
-  'Reddit', 'TheSportsDB', 'Gemini', ...MARKET_FEEDS.map(healthName),
+  'Reddit', 'TheSportsDB', 'Claude', 'Gemini', ...MARKET_FEEDS.map(healthName),
 ]
 
 
@@ -44,14 +44,27 @@ export default async function HealthPage() {
   if (!(await requireAdmin())) notFound()
 
   // Existing rows only — this page adds reads, never writes.
-  const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' })
-  const [budget, aiRows, rlRows, healthRows] = await Promise.all([
-    prisma.cachedData.findMany({ where: { key: { startsWith: `gemini_budget:${day}:` } } }),
+  const day = budgetDay()
+  const cfg = aiConfig()
+  const monthStart = `${day.slice(0, 8)}01`
+  const [geminiCounter, byModel, fallbacks, topUsers, monthSpend, aiRows, rlRows, healthRows] = await Promise.all([
+    prisma.cachedData.findUnique({ where: { key: `gemini_budget:${day}:all` } }),
+    prisma.aiUsage.groupBy({ by: ['provider', 'model'], where: { day }, _count: { _all: true }, _sum: { costUsd: true, inputTokens: true, outputTokens: true }, orderBy: { provider: 'asc' } }),
+    prisma.aiUsage.groupBy({ by: ['fallbackReason'], where: { day, fallbackReason: { not: null } }, _count: { _all: true } }),
+    prisma.aiUsage.groupBy({ by: ['userId'], where: { day: { gte: monthStart }, userId: { not: null } }, _sum: { costUsd: true }, _count: { _all: true }, orderBy: { _sum: { costUsd: 'desc' } }, take: 5 }),
+    prisma.aiUsage.aggregate({ where: { day: { gte: monthStart }, provider: 'anthropic' }, _sum: { costUsd: true } }),
     prisma.cachedData.findMany({ where: { key: { startsWith: 'ai:' } }, orderBy: { key: 'asc' } }),
     prisma.cachedData.findMany({ where: { key: { startsWith: 'rl:' }, expiresAt: { gt: new Date() } }, select: { key: true, value: true } }),
     prisma.cachedData.findMany({ where: { key: { startsWith: 'health:' }, expiresAt: { gt: new Date() } } }),
   ])
-  const used = (kind: 'scheduled' | 'ondemand') => Number(budget.find(b => b.key.endsWith(`:${kind}`))?.value ?? 0)
+  // AI usage (AiUsage rows; Gemini's counter also counts refused attempts once its cap is hit).
+  const spentToday = byModel.filter(r => r.provider === 'anthropic').reduce((t, r) => t + (r._sum.costUsd ?? 0), 0)
+  const geminiCalls = Number(geminiCounter?.value ?? 0)
+  const fallbackCount = fallbacks.reduce((t, f) => t + f._count._all, 0)
+  const emails = new Map((await prisma.user.findMany({ where: { id: { in: topUsers.map(u => u.userId!) } }, select: { id: true, email: true } })).map(u => [u.id, u.email]))
+  // Email prefix only: the first 4 characters of the local part.
+  const who = (id: string) => { const e = emails.get(id); return e ? `${e.split('@')[0].slice(0, 4)}…` : '(deleted account)' }
+  const usd = (n: number) => `$${n.toFixed(n < 1 ? 4 : 2)}`
 
   // Other instances' last reported summaries + this instance's live numbers
   // (its own stored summary is skipped — the live view is newer).
@@ -82,20 +95,36 @@ export default async function HealthPage() {
       </p>
 
       <div style={section}>
-        <div style={title}>GEMINI BUDGET — TODAY ({day}, Pacific)</div>
+        <div style={title}>AI USAGE — TODAY ({day}, Pacific)</div>
+        <div style={{ padding: '8px 10px', lineHeight: 1.7 }}>
+          <div>Claude spend today <b style={{ color: spentToday >= cfg.dailyBudgetUsd ? 'var(--text-negative)' : 'var(--text-positive)' }}>{usd(spentToday)}</b> of {usd(cfg.dailyBudgetUsd)} budget
+            {spentToday >= cfg.dailyBudgetUsd && ' — budget reached, Gemini is serving'} · month to date <b>{usd(monthSpend._sum.costUsd ?? 0)}</b></div>
+          <div style={{ color: 'var(--text-muted)' }}>Gemini calls today {Math.min(geminiCalls, cfg.geminiDailyLimit)} of {cfg.geminiDailyLimit}{geminiCalls > cfg.geminiDailyLimit ? ` (${geminiCalls - cfg.geminiDailyLimit} refused over cap)` : ''} · per user and per IP {cfg.userDailyLimit} AI requests/day · provider {cfg.provider}, fallback {cfg.fallback}</div>
+        </div>
         <table style={{ borderCollapse: 'collapse', width: '100%' }}>
-          <thead><tr><th style={head}>KIND</th><th style={head}>CALLS ALLOWED</th><th style={head}>CAP</th><th style={head}>LEFT</th><th style={head}>REFUSED (OVER CAP)</th></tr></thead>
+          <thead><tr><th style={head}>PROVIDER</th><th style={head}>MODEL</th><th style={head}>CALLS</th><th style={head}>TOKENS IN / OUT</th><th style={head}>COST</th></tr></thead>
           <tbody>
-            {(['scheduled', 'ondemand'] as const).map(k => (
-              <tr key={k}>
-                <td style={cell}>{k}</td>
-                {/* The counter also counts attempts refused once the cap is hit. */}
-                <td style={cell}>{Math.min(used(k), DAILY_CAP[k])}</td>
-                <td style={cell}>{DAILY_CAP[k]}</td>
-                <td style={{ ...cell, color: used(k) >= DAILY_CAP[k] ? 'var(--text-negative)' : 'var(--text-positive)' }}>{Math.max(0, DAILY_CAP[k] - used(k))}</td>
-                <td style={cell}>{Math.max(0, used(k) - DAILY_CAP[k])}</td>
+            {byModel.length === 0 && <tr><td style={cell} colSpan={5}>No AI requests today.</td></tr>}
+            {byModel.map(r => (
+              <tr key={`${r.provider}:${r.model}`}>
+                <td style={cell}>{r.provider === 'none' ? 'none (plain summary shown)' : r.provider}</td><td style={cell}>{r.model}</td><td style={cell}>{r._count._all}</td>
+                <td style={cell}>{(r._sum.inputTokens ?? 0).toLocaleString('en-US')} / {(r._sum.outputTokens ?? 0).toLocaleString('en-US')}</td><td style={cell}>{usd(r._sum.costUsd ?? 0)}</td>
               </tr>
             ))}
+          </tbody>
+        </table>
+        <table style={{ borderCollapse: 'collapse', width: '100%' }}>
+          <thead><tr><th style={head}>FALLBACKS TODAY ({fallbackCount})</th><th style={head}>COUNT</th></tr></thead>
+          <tbody>
+            {fallbacks.length === 0 && <tr><td style={cell} colSpan={2}>No fallbacks today.</td></tr>}
+            {fallbacks.map(f => <tr key={f.fallbackReason}><td style={cell}>{f.fallbackReason}</td><td style={cell}>{f._count._all}</td></tr>)}
+          </tbody>
+        </table>
+        <table style={{ borderCollapse: 'collapse', width: '100%' }}>
+          <thead><tr><th style={head}>TOP USERS BY SPEND — MONTH TO DATE</th><th style={head}>REQUESTS</th><th style={head}>COST</th></tr></thead>
+          <tbody>
+            {topUsers.length === 0 && <tr><td style={cell} colSpan={3}>No on-demand AI requests this month.</td></tr>}
+            {topUsers.map(u => <tr key={u.userId}><td style={cell}>{who(u.userId!)}</td><td style={cell}>{u._count._all}</td><td style={cell}>{usd(u._sum.costUsd ?? 0)}</td></tr>)}
           </tbody>
         </table>
       </div>

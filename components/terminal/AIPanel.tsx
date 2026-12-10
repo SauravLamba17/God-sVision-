@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
+import { aiProviderLabel } from '@/lib/ai/label'
 
 interface AIPanelProps {
   panelData: unknown
@@ -12,6 +13,7 @@ export default function AIPanel({ panelData, panelName, context, onClose }: AIPa
   const [text, setText] = useState('')
   const [done, setDone] = useState(false)
   const [error, setError] = useState('')
+  const [provider, setProvider] = useState<string | null>(null)
   const cursorRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
 
@@ -33,6 +35,7 @@ export default function AIPanel({ panelData, panelName, context, onClose }: AIPa
           return
         }
 
+        setProvider(aiProviderLabel({ provider: res.headers.get('X-AI-Provider'), fallbackReason: res.headers.get('X-AI-Fallback') }))
         const reader = res.body?.getReader()
         if (!reader) return
 
@@ -142,7 +145,7 @@ export default function AIPanel({ panelData, panelName, context, onClose }: AIPa
           fontSize: 9, color: 'var(--text-muted)',
           display: 'flex', justifyContent: 'space-between',
         }}>
-          <span>Powered by Gemini · GOD's Vision AI</span>
+          <span>{provider ? `${provider} · ` : ''}GOD's Vision AI</span>
           <span>ESC to close</span>
         </div>
       </div>
