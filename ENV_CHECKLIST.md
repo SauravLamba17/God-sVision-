@@ -54,7 +54,9 @@ configured) from the production report.
 | `POSTGRES_URL_NON_POOLING` | `prisma/schema.prisma` (`directUrl`) | Direct connection for migrations |
 | `NEXTAUTH_SECRET` | `lib/auth.ts`, `middleware.ts` | JWT signing. Middleware fails safe to sign-in if this mismatches |
 | `NEXTAUTH_URL` | *(NextAuth internal — never via `process.env`)* | ⚠️ **Currently `http://localhost:3001`. MUST be `https://god-s-vision.vercel.app` on Vercel** |
-| `GEMINI_API_KEY` | `lib/gemini.ts` — used by the morning brief, narratives, per-stock deep dive and ⚡ AI analyze (see AI_BUDGET_PLAN.md) | Optional: every feature has a non-AI fallback |
+| `ANTHROPIC_API_KEY` | `lib/ai/provider.ts` — Claude, the main AI for every feature (Phase 1.5) | Server-side only. Spend capped by `AI_DAILY_BUDGET_USD` |
+| `GEMINI_API_KEY` | `lib/ai/provider.ts` — free Gemini fallback | Optional: every feature has a non-AI fallback |
+| `AI_PROVIDER` / `AI_FALLBACK` | `lib/ai/config.ts` | `anthropic` / `gemini` turns AI on; unset = no AI. Other AI_* limits: see .env.example |
 | `GV_SHEETS_API_KEY` | `app/api/public/gv`, `app/api/public/gv-history`, `app/api/user/gv-key` | Shared app-wide key. Auth layer verified working |
 | `OPENWEATHER_KEY` | `lib/apis/openweather.ts` | Verified live in production |
 | `WINDY_WEBCAM_KEY` | `lib/apis/windy.ts` | Verified live in production |
@@ -86,7 +88,6 @@ Safe to delete locally; do not add to Vercel.
 
 | Variable | Note |
 |---|---|
-| `ANTHROPIC_API_KEY` | Leftover from before the Gemini migration |
 | `ALPHA_VANTAGE_KEY` | No `process.env` reference anywhere |
 | `EIA_API_KEY` | No reference |
 | `NEWSAPI_KEY` | Duplicate/typo of `NEWS_API_KEY` — the code only reads `NEWS_API_KEY` |
@@ -122,7 +123,9 @@ GOOGLE_CLIENT_ID                 ⬜ optional — enables Google sign-in
 GOOGLE_CLIENT_SECRET             ⬜ optional
 
 # AI
+ANTHROPIC_API_KEY                ✅ have locally
 GEMINI_API_KEY                   ✅ have locally
+AI_PROVIDER=anthropic, AI_FALLBACK=gemini
 
 # Caching  ← fixes CRITICAL #7
 UPSTASH_REDIS_REST_URL           🔴 placeholder — get real value from Upstash

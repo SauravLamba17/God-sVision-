@@ -1,5 +1,7 @@
 # AI Plan — evidence first, AI optional
 
+> **Updated 2026-12-10 (Phase 1.5):** Claude is now the main AI for every feature (Haiku 5.5; Sonnet 5.5 for the per-stock analyst), with free Gemini as the automatic fallback and the deterministic text after that. Spend is capped by `AI_DAILY_BUDGET_USD` (default $3/day), each user and IP by `AI_USER_DAILY_LIMIT` (default 20/day), Gemini by `GEMINI_DAILY_LIMIT` (18/day). Every request is logged in the `AiUsage` table and shown on /admin/health. Code: `lib/ai/provider.ts`, `lib/ai/config.ts`, `lib/ai/prices.ts`. The Gemini-only call counts below are historical.
+
 _Roadmap: Entity Graph → Evidence Engine + Why Engine → AI Market Brain → Scenario Engine → Research Agent._
 _Revised 2026-10-05: the roadmap is no longer built around the Gemini quota._
 
