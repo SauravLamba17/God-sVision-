@@ -16,16 +16,22 @@ export default function AIPanel({ panelData, panelName, context, onClose }: AIPa
   const [provider, setProvider] = useState<string | null>(null)
   const cursorRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
+  // One request per opening: the panel's data as it was when ⚡ was clicked. Live panels pass a
+  // new panelData object on every tick; depending on it re-asked the AI each tick (one click
+  // used a user's whole daily share — 13 Claude calls in 14 s in the Phase 1.5 live check).
+  const [ask] = useState(() => ({ panelData, panelName, context }))
 
   useEffect(() => {
     let cancelled = false
+    const ctl = new AbortController() // closing the panel stops the request (and the server's AI stream)
 
     const run = async () => {
       try {
         const res = await fetch('/api/ai/analyze', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ticker: panelName, data: panelData, context, mode: 'USA' }),
+          body: JSON.stringify({ ticker: ask.panelName, data: ask.panelData, context: ask.context, mode: 'USA' }),
+          signal: ctl.signal,
         })
 
         if (!res.ok) {
@@ -49,14 +55,15 @@ export default function AIPanel({ panelData, panelName, context, onClose }: AIPa
         }
         if (!cancelled) setDone(true)
       } catch (err: any) {
-        if (!cancelled) setError(err.message || 'Connection failed')
+        if (cancelled) return
+        setError(err.message || 'Connection failed')
         setDone(true)
       }
     }
 
     run()
-    return () => { cancelled = true }
-  }, [panelData, panelName, context])
+    return () => { cancelled = true; ctl.abort() }
+  }, [ask])
 
   // Suppress unused ref warning
   void cursorRef

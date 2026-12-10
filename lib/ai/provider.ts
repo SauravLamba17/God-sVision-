@@ -44,8 +44,8 @@ export interface Adapter {
   available(): boolean
   text(req: AIRequest, model: string, signal: AbortSignal): Promise<Out<string>>
   json<T>(req: AIRequest, model: string, schema: z.ZodType<T>, signal: AbortSignal): Promise<Out<T>>
-  /** Yields text chunks; returns the final usage. */
-  stream(req: AIRequest, model: string, signal: AbortSignal): AsyncGenerator<string, TokenUsage>
+  /** Yields text chunks and keeps `usage` current as it goes, so an aborted stream is still counted. */
+  stream(req: AIRequest, model: string, signal: AbortSignal, usage: TokenUsage): AsyncGenerator<string, void>
 }
 
 // ── Claude ───────────────────────────────────────────────────────────────────
@@ -90,17 +90,15 @@ export const anthropicAdapter: Adapter = {
     if (m.parsed_output == null) throw new OutputError('no parsed output')
     return { value: m.parsed_output as z.infer<typeof schema>, usage: claudeUsage(m.usage) }
   },
-  async *stream(req, model, signal) {
+  async *stream(req, model, signal, usage) {
     const s = claude().messages.stream({ ...claudeParams(req, model), output_config: { effort: 'low' } }, { signal })
-    let usage: TokenUsage = { input: 0, output: 0 }
     for await (const ev of s) {
-      if (ev.type === 'message_start') usage = claudeUsage(ev.message.usage)
+      if (ev.type === 'message_start') Object.assign(usage, claudeUsage(ev.message.usage))
       else if (ev.type === 'message_delta') {
-        usage = { ...usage, output: ev.usage.output_tokens ?? usage.output }
+        usage.output = ev.usage.output_tokens ?? usage.output
         if (ev.delta.stop_reason === 'refusal') throw new OutputError('refusal')
       } else if (ev.type === 'content_block_delta' && ev.delta.type === 'text_delta' && ev.delta.text) yield ev.delta.text
     }
-    return usage
   },
 }
 
@@ -131,14 +129,12 @@ export const geminiAdapter: Adapter = {
     if (!parsed.success) throw new OutputError('schema mismatch')
     return { value: parsed.data, usage: geminiUsage(r.usageMetadata) }
   },
-  async *stream(req, model, signal) {
+  async *stream(req, model, signal, usage) {
     const it = await gemini().models.generateContentStream({ model, contents: req.prompt, config: geminiConfig(req, signal) })
-    let usage: TokenUsage = { input: 0, output: 0 }
     for await (const chunk of it) {
-      if (chunk.usageMetadata) usage = geminiUsage(chunk.usageMetadata)
+      if (chunk.usageMetadata) Object.assign(usage, geminiUsage(chunk.usageMetadata))
       if (chunk.text) yield chunk.text
     }
-    return usage
   },
 }
 
@@ -260,17 +256,18 @@ export function generateJSON<T>(req: AIRequest, schema: z.ZodType<T>) {
  */
 export async function streamText(req: AIRequest): Promise<{ stream: ReadableStream<Uint8Array>; meta: AIMeta } | null> {
   const enc = new TextEncoder()
-  const box: { s?: { gen: AsyncGenerator<string, TokenUsage>; first: string; ctl: AbortController; model: string; name: ProviderName } } = {}
+  const box: { s?: { gen: AsyncGenerator<string, void>; first: string; ctl: AbortController; model: string; name: ProviderName; usage: TokenUsage } } = {}
   // The first-token race reuses run(): a "value" here is the opened stream.
   const opened = await run<string>(req, async (a, model, signal) => {
     const ctl = new AbortController()
     signal.addEventListener('abort', () => ctl.abort())
-    const gen = a.stream(req, model, ctl.signal)
+    const usage: TokenUsage = { input: 0, output: 0 }
+    const gen = a.stream(req, model, ctl.signal, usage)
     const first = await gen.next()
     // A late first token from an attempt that already timed out must not replace the fallback's stream.
     if (signal.aborted) { ctl.abort(); throw new TimeoutError() }
     if (first.done) throw new OutputError('stream ended without text')
-    box.s = { gen, first: first.value, ctl, model, name: a.name }
+    box.s = { gen, first: first.value, ctl, model, name: a.name, usage }
     return { value: first.value, usage: { input: 0, output: 0 } }
   }, true).catch(() => null) // deferred: the one usage row is written when the stream ends
   const s = box.s
@@ -278,20 +275,25 @@ export async function streamText(req: AIRequest): Promise<{ stream: ReadableStre
   const day = budgetDay()
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      controller.enqueue(enc.encode(s.first))
-      let usage: TokenUsage = { input: 0, output: 0 }, error: string | undefined
+      // The reader can go away at any time (panel closed): writes are best-effort, the usage row is not.
+      const push = (t: string) => { try { controller.enqueue(enc.encode(t)) } catch { /* reader gone */ } }
+      push(s.first)
+      let error: string | undefined
       try {
         for (;;) {
           const r = await s.gen.next()
-          if (r.done) { usage = r.value; break }
-          controller.enqueue(enc.encode(r.value))
+          if (r.done) break
+          push(r.value)
         }
       } catch (e) {
-        error = (e as Error)?.message ?? String(e)
-        console.error(`[AI] ${req.feature}: ${s.name} stream broke after the first token — ${error}`)
-        controller.enqueue(enc.encode('\n\n— response interrupted —'))
+        error = s.ctl.signal.aborted ? 'cancelled by the reader' : (e as Error)?.message ?? String(e)
+        if (!s.ctl.signal.aborted) {
+          console.error(`[AI] ${req.feature}: ${s.name} stream broke after the first token — ${error}`)
+          push('\n\n— response interrupted —')
+        }
       }
-      controller.close()
+      try { controller.close() } catch { /* already cancelled */ }
+      const usage = s.usage
       await deps.store.record({
         day, feature: req.feature, userId: req.userId ?? null, provider: s.name, model: s.model,
         inputTokens: usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite5m ?? 0) + (usage.cacheWrite1h ?? 0), outputTokens: usage.output,

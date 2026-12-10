@@ -46,7 +46,7 @@ const memStore = {
   async reserveGemini() { return store.geminiLeft-- > 0 },
   async record(r: UsageRow) { store.rows.push(r) },
 }
-type Behaviour = { ok: string } | { fail: unknown } | { hang: true } | { streamThenFail: string }
+type Behaviour = { ok: string } | { fail: unknown } | { hang: true } | { streamThenFail: string } | { ok: string; slow: true }
 const calls = { anthropic: 0, gemini: 0 }
 let lastReq = null as { system: string; prompt: string } | null
 const usage = { input: 1200, output: 300 }
@@ -62,15 +62,21 @@ function mock(name: 'anthropic' | 'gemini', b: () => Behaviour): Adapter {
     model: f => name === 'gemini' ? 'gemini-2.5-flash-lite' : f === 'analyst' ? 'claude-sonnet-5-5' : 'claude-haiku-5-5',
     async text(req) { calls[name]++; lastReq = { system: `${req.system}\n\n${DATA_RULE}`, prompt: req.prompt }; return { value: await act(), usage } },
     async json(req, _m, schema) { calls[name]++; lastReq = { system: req.system, prompt: req.prompt }; return { value: schema.parse(JSON.parse(await act())), usage } },
-    async *stream() {
+    async *stream(_req, _model, signal, u) {
       calls[name]++
       const x = b()
       if ('fail' in x) throw x.fail
       if ('hang' in x) { await new Promise(() => {}) }
+      u.input = usage.input // like message_start: input is known as soon as the stream opens
       const text = 'ok' in x ? x.ok : 'streamThenFail' in x ? x.streamThenFail : ''
-      for (const w of text.split(' ')) yield `${w} `
+      for (const w of text.split(' ')) {
+        if (signal.aborted) throw new Error('aborted')
+        u.output += 100
+        yield `${w} `
+        if ('slow' in x) await new Promise(r => setTimeout(r, 50))
+      }
       if ('streamThenFail' in x) throw new Anthropic.InternalServerError(500, undefined, 'boom', new Headers())
-      return usage
+      u.output = usage.output
     },
   }
 }
@@ -217,7 +223,20 @@ reset(); claudeB = () => ({ streamThenFail: 'Claude started' });
   check(r?.meta.provider === 'anthropic' && /^Claude started/.test(text) && /response interrupted/.test(text) && calls.gemini === 0 && /stream:/.test(store.rows[0]?.error ?? ''),
     'stream: failure AFTER the first token → no fallback (would mix two answers), notice appended, error logged', JSON.stringify({ text, rows: store.rows }))
 }
-reset(); claudeB = () => ({ fail: err(400, 'invalid_request_error', 'bad') });
+reset(); claudeB = () => ({ ok: 'one two three four five six seven eight', slow: true });
+{
+  // The reader closes the panel after the first chunks: the Claude stream is aborted and the
+  // tokens generated so far are still recorded (the budget never misses them).
+  const r = await P.streamText({ ...req, feature: 'brief' })
+  const reader = r!.stream.getReader()
+  await reader.read(); await reader.read()
+  await reader.cancel()
+  await new Promise(res => setTimeout(res, 200))
+  const row = store.rows[0]
+  check(store.rows.length === 1 && row.provider === 'anthropic' && row.inputTokens === 1200 && row.outputTokens > 0 && row.outputTokens < 800 && row.costUsd > 0 && /cancelled by the reader/.test(row.error ?? ''),
+    'stream: reader cancels mid-answer → Claude stream aborted, partial tokens still recorded with their cost', JSON.stringify(store.rows))
+}
+reset(); claudeB = () => ({ fail: err(400, 'invalid_request_error', 'bad') })
 check((await P.streamText({ ...req, feature: 'brief' })) === null && calls.gemini === 0, 'stream: our own 400 → null (route shows "not available"), no fallback')
 reset(0, 0); claudeB = () => ({ fail: err(529, 'overloaded_error', 'Overloaded') });
 check((await P.streamText({ ...req, feature: 'brief' })) === null, 'stream: Claude down and Gemini cap used → null')
