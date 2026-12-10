@@ -6,6 +6,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { takeSummaryIfDue, SUMMARY_TTL_MS } from '@/lib/feedHealth'
 import { normalizeEmail } from '@/lib/email'
+import { aiConfig } from '@/lib/ai/config'
 
 // Fixed-window rate limits stored as counters in Postgres (CachedData), so
 // every serverless instance shares them. Used ONLY on low-volume write/auth/AI
@@ -124,11 +125,11 @@ export const LIMITS = {
   registerIp:  (ip: string): Limit    => ({ bucket: 'register-ip', id: ip, max: 20, windowSec: HOUR }),
   forgotIp:    (ip: string): Limit    => ({ bucket: 'forgot-ip', id: ip, max: 10, windowSec: HOUR }),
   resetIp:     (ip: string): Limit    => ({ bucket: 'reset-ip', id: ip, max: 20, windowSec: HOUR }),
-  /** Per-user share of the 8/day on-demand Gemini budget — counted per actual Gemini call.
+  /** On-demand AI requests per user per Pacific day (AI_USER_DAILY_LIMIT, default 20), both providers.
    *  Callers pass either 'user:<id>' (limiterId) or the raw id: both count as one user. */
-  aiUser:      (userId: string): Limit => ({ bucket: 'ai-user', id: userId.replace(/^user:/, ''), max: 4, windowSec: 86400, ptDay: true }),
+  aiUser:      (userId: string): Limit => ({ bucket: 'ai-user', id: userId.replace(/^user:/, ''), max: aiConfig().userDailyLimit, windowSec: 86400, ptDay: true }),
   /** Same share per client IP, so several free accounts from one network can't drain the budget either. */
-  aiIp:        (ip: string): Limit     => ({ bucket: 'ai-ip', id: ip, max: 4, windowSec: 86400, ptDay: true }),
+  aiIp:        (ip: string): Limit     => ({ bucket: 'ai-ip', id: ip, max: aiConfig().userDailyLimit, windowSec: 86400, ptDay: true }),
   sheetsIp:    (ip: string): Limit    => ({ bucket: 'sheets-ip', id: ip, max: 5000, windowSec: HOUR }),
   sheetsKey:   (key: string): Limit   => ({ bucket: 'sheets-key', id: key, max: 2000, windowSec: HOUR }),
   backtest:    (userId: string): Limit => ({ bucket: 'backtest', id: userId, max: 30, windowSec: HOUR }),

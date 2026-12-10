@@ -1,13 +1,13 @@
 import 'server-only'
 import { prisma } from '@/lib/prisma'
+import { budgetDay } from './config'
 
-// Per-feature daily cap (Pacific day, like the provider's quota reset), in the
-// same CachedData counters as the global Gemini budget. Only touched when an
+// Per-feature daily call cap for background narration (Pacific day), in CachedData
+// counters. Sits in front of the provider layer's USD budget and Gemini cap. Only touched when an
 // AI call is about to happen — never on ordinary requests.
 export async function reserveFeature(feature: string, limit: number): Promise<boolean> {
   if (limit <= 0) return false
-  const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' })
-  const key = `gemini_budget:${day}:feature:${feature}`
+  const key = `ai_feature:${budgetDay()}:${feature}`
   try {
     const rows = await prisma.$queryRaw<{ value: string }[]>`
       INSERT INTO "CachedData" ("key", "value", "updatedAt", "expiresAt")

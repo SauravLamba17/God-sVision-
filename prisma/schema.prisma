@@ -132,6 +132,27 @@ model CachedData {
   expiresAt DateTime
 }
 
+// One row per AI request (lib/ai/usage.ts): who asked, which provider served it,
+// real tokens and cost. The Claude daily USD budget is the SUM of today's rows.
+// userId is the account id for on-demand calls, null for background narration.
+model AiUsage {
+  id             Int      @id @default(autoincrement())
+  createdAt      DateTime @default(now())
+  day            String   // Pacific date YYYY-MM-DD (the budget day)
+  feature        String   // brief | analyst | why | brain | research
+  userId         String?
+  provider       String   // anthropic | gemini | none (plain summary shown)
+  model          String
+  inputTokens    Int      @default(0)
+  outputTokens   Int      @default(0)
+  costUsd        Float    @default(0)
+  fallbackReason String?  // why Claude did not serve this request
+  error          String?  // set when no provider served it
+
+  @@index([day, provider])
+  @@index([createdAt])
+}
+
 model HeadlineSentiment {
   id         Int      @id @default(autoincrement())
   hash       String   @unique
