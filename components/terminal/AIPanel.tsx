@@ -1,6 +1,5 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
-import { aiProviderLabel } from '@/lib/ai/label'
 
 interface AIPanelProps {
   panelData: unknown
@@ -13,12 +12,11 @@ export default function AIPanel({ panelData, panelName, context, onClose }: AIPa
   const [text, setText] = useState('')
   const [done, setDone] = useState(false)
   const [error, setError] = useState('')
-  const [provider, setProvider] = useState<string | null>(null)
   const cursorRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   // One request per opening: the panel's data as it was when ⚡ was clicked. Live panels pass a
   // new panelData object on every tick; depending on it re-asked the AI each tick (one click
-  // used a user's whole daily share — 13 Claude calls in 14 s in the Phase 1.5 live check).
+  // used a user's whole daily share — 13 AI calls in 14 s in the Phase 1.5 live check).
   const [ask] = useState(() => ({ panelData, panelName, context }))
 
   useEffect(() => {
@@ -41,7 +39,6 @@ export default function AIPanel({ panelData, panelName, context, onClose }: AIPa
           return
         }
 
-        setProvider(aiProviderLabel({ provider: res.headers.get('X-AI-Provider'), fallbackReason: res.headers.get('X-AI-Fallback') }))
         const reader = res.body?.getReader()
         if (!reader) return
 
@@ -152,7 +149,7 @@ export default function AIPanel({ panelData, panelName, context, onClose }: AIPa
           fontSize: 9, color: 'var(--text-muted)',
           display: 'flex', justifyContent: 'space-between',
         }}>
-          <span>{provider ? `${provider} · ` : ''}GOD's Vision AI</span>
+          <span>GOD's Vision AI</span>
           <span>ESC to close</span>
         </div>
       </div>

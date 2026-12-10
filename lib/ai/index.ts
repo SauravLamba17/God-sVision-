@@ -98,8 +98,8 @@ export async function narrateExplanations(market: Market, explanations: Record<s
   for (const [id, n] of Object.entries(result.data.items)) {
     const e = explanations[id]
     if (e && !needsRecompute(n.snapshot, e.snapshot.changePct)) {
-      const { provider, model, fallbackReason } = result.data
-      e.narration = { text: n.text, provider, model, fallbackReason, generatedAt: result.generatedAt, snapshot: n.snapshot }
+      // Provider/model stay in the cached batch (server-side); the public narration has text only.
+      e.narration = { text: n.text, generatedAt: result.generatedAt, snapshot: n.snapshot }
     }
   }
 }
@@ -125,5 +125,5 @@ export async function narrateBrain(brain: Brain, text: BrainText): Promise<void>
     }
     return { text: r.value.trim(), provider: r.meta.provider, model: r.meta.model, fallbackReason: r.meta.fallbackReason, snapshot: brain.snapshot }
   }).catch(() => null)
-  if (result) brain.narration = { ...result.data, generatedAt: result.generatedAt }
+  if (result) brain.narration = { text: result.data.text, snapshot: result.data.snapshot, generatedAt: result.generatedAt } // no provider/model in public data
 }

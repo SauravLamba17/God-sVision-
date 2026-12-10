@@ -3,7 +3,6 @@ import { useState } from 'react'
 import type { Market } from '@/lib/evidence/types'
 import { useWhy } from '@/lib/hooks/useWhy'
 import { STRONG } from '@/lib/evidence/summary'
-import { aiProviderLabel } from '@/lib/ai/label'
 
 // "Why" line: compact evidence summary for a mover, expandable to every driver
 // with its score, source link and time. The live move itself is shown by the
@@ -34,7 +33,7 @@ export function WhyLine({ market, symbol, liveChangePct, variant = 'row' }: { ma
   const ai = showNarration && e.narration
   const text = ai ? e.narration!.text : e.summary
   const badge = ai
-    ? { label: 'AI', color: 'var(--accent-text)', title: `AI narration (${e.narration!.provider}) of the evidence below — it may only restate that evidence` }
+    ? { label: 'AI', color: 'var(--accent-text)', title: 'AI narration of the evidence below — it may only restate that evidence' }
     : { label: 'EVIDENCE', color: 'var(--info)', title: 'Computed from market, sector, peer, news and event data — correlation, not proof of cause' }
 
   return (
@@ -47,10 +46,6 @@ export function WhyLine({ market, symbol, liveChangePct, variant = 'row' }: { ma
         style={{ all: 'unset', cursor: 'pointer', display: 'flex', alignItems: 'baseline', gap: 6, width: '100%', minWidth: 0 }}
       >
         <span title={badge.title} style={{ flexShrink: 0, fontSize: fsBadge, fontWeight: 'var(--fw-bold)', letterSpacing: '0.06em', padding: '0 4px', border: `${dd ? '1px' : 'var(--bw)'} solid currentColor`, color: badge.color, borderRadius: dd ? 2 : 4 }}>{badge.label}</span>
-        {/* Provider label — not in the stock deep dive ('header'), which stays unchanged by user decision. */}
-        {ai && !dd && aiProviderLabel(e.narration) && (
-          <span title={`Written by ${e.narration!.model ?? e.narration!.provider}`} style={{ flexShrink: 0, fontSize: fsBadge, fontWeight: 'var(--fw-bold)', letterSpacing: '0.06em', padding: '0 4px', border: 'var(--bw) solid currentColor', color: 'var(--muted)', borderRadius: 4 }}>{aiProviderLabel(e.narration)}</span>
-        )}
         <span className={variant === 'card' ? 'gv-why-clamp' : undefined} style={{ flex: 1, minWidth: 0, ...(open || variant === 'header' ? { whiteSpace: 'normal' } : { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }) }}>{text}</span>
         <span className="gv-num" style={{ flexShrink: 0, color: 'var(--muted)', fontSize: fsSmall }}>{time} {t.label} {open ? '▾' : '▸'}</span>
       </button>

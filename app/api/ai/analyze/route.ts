@@ -57,9 +57,7 @@ Rules — follow exactly:
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',
         'Cache-Control': 'no-store',
-        'X-AI-Provider': out.meta.provider,
-        'X-AI-Model': out.meta.model,
-        ...(out.meta.fallbackReason ? { 'X-AI-Fallback': '1' } : {}),
+        // Which provider/model served this stays server-side (AiUsage, /admin/health).
       },
     });
   } catch (e) {

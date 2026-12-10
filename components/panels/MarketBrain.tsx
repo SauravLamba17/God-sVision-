@@ -4,7 +4,6 @@ import { useMode } from '@/lib/context/ModeContext'
 import type { BrainResponse } from '@/lib/brain'
 import type { SectionKey } from '@/lib/brain/text'
 import type { Theme } from '@/lib/brain/types'
-import { aiProviderLabel } from '@/lib/ai/label'
 
 // Market Brain: one evidence-built picture of the market (replaces the AI Morning
 // Brief and the AI Narrative Detector). Text is rendered server-side from the
@@ -95,9 +94,8 @@ export default function MarketBrain() {
       <div className="gv-card-head" style={{ justifyContent: 'flex-start', flexWrap: 'wrap' }}>
         <span>🧠 Market Brain — {market === 'in' ? 'India' : 'USA'}</span>
         {data && (ai
-          ? badge('AI', 'var(--accent-text)', `AI prose (${data.brain.narration!.provider}) written only from the evidence below`)
+          ? badge('AI', 'var(--accent-text)', 'AI prose written only from the evidence below')
           : badge('EVIDENCE', 'var(--info)', 'Built in code from market, sector, news, event and calendar data — correlation, not proof of cause'))}
-        {ai && aiProviderLabel(data.brain.narration) && badge(aiProviderLabel(data.brain.narration)!, 'var(--text-muted)', `Written by ${data.brain.narration!.model ?? data.brain.narration!.provider}`)}
         {data && <span style={{ fontSize: 'var(--fs-meta)', fontWeight: 'var(--fw-normal)', color: 'var(--text-muted)' }}>session {data.brain.session.status.toLowerCase()} · {data.brain.session.date}</span>}
         <span style={{ marginLeft: 'auto', fontSize: 'var(--fs-meta)', fontWeight: 'var(--fw-normal)', color: 'var(--text-muted)' }}>
           {data ? `built ${fmt(data.generatedAt)} · numbers live ${fmt(data.renderedAt)}` : loading ? 'BUILDING…' : ''}

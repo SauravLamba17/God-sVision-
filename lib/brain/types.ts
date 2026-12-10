@@ -88,5 +88,5 @@ export interface Brain {
   themes: Theme[]
   upcoming: Upcoming[]
   inputs?: Record<string, 'ok' | 'stale' | 'unavailable'>
-  narration?: { text: string; provider: string; model?: string; fallbackReason?: string; generatedAt: number; snapshot: BrainSnapshot }
+  narration?: { text: string; generatedAt: number; snapshot: BrainSnapshot } // provider/model stay server-side
 }

@@ -84,7 +84,6 @@ export async function GET(req: NextRequest) {
     // was shown. 'ai-stale' = last good AI verdict (budget used up / providers down).
     let source: 'live' | 'ai-stale' | 'rules' = 'rules'
     let aiGeneratedAt: number | null = null
-    let aiMeta: AIMeta | null = null
 
     if (aiEnabled()) {
       // On-demand: per ticker, cached globally for 6h; a cache miss costs the asking user one
@@ -101,9 +100,9 @@ export async function GET(req: NextRequest) {
         return { ...r.value, confidence: Math.max(0, Math.min(100, Math.round(r.value.confidence))), meta: r.meta }
       })
       if (cachedVerdict) {
-        const { meta, ...verdict } = cachedVerdict.data
+        // The provider/model (meta) stays in the server-side cache row; the browser gets the verdict only.
+        const { meta: _meta, ...verdict } = cachedVerdict.data
         ai = verdict
-        aiMeta = meta
         source = cachedVerdict.stale ? 'ai-stale' : 'live'
         aiGeneratedAt = cachedVerdict.generatedAt
       }
@@ -112,8 +111,7 @@ export async function GET(req: NextRequest) {
 
     // Curated Entity Graph links (static reference data, no I/O).
     const connections = connectionsFor(ticker)
-    // aiMeta: which provider/model wrote `ai` (null = rule-based). The deep dive itself is unchanged.
-    const result = { snapshot, news, optionsChain, fundamentals, ai, aiMeta, connections, generatedAt: Date.now(), aiGeneratedAt, aiStale: source === 'ai-stale' }
+    const result = { snapshot, news, optionsChain, fundamentals, ai, connections, generatedAt: Date.now(), aiGeneratedAt, aiStale: source === 'ai-stale' }
     await setCache(cacheKey, result, 300)
     return NextResponse.json({ data: result, source })
   } catch (err) {

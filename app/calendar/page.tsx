@@ -205,7 +205,7 @@ export default function CalendarPage() {
         <div className="gv-card" style={{ padding:'12px 16px' }}>
           <div style={{ fontSize:'var(--fs-header)', color:'var(--text)', marginBottom:6, fontWeight:700 }}>AI EVENT PREVIEW</div>
           <p style={{ fontSize:9, color:'var(--text-muted)', margin:'0 0 8px 0', lineHeight:1.6 }}>
-            Claude will preview impact of the next 3 high-impact events on markets.
+            AI will preview impact of the next 3 high-impact events on markets.
           </p>
           <AIButton
             panelData={next3High}

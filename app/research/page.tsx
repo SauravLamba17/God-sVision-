@@ -2,14 +2,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMode } from '@/lib/context/ModeContext'
 import { DataStatusBadge } from '@/components/ui/DataStatusBadge'
-import { aiProviderLabel } from '@/lib/ai/label'
 import { EXAMPLES, type Answer, type Fact, type FactSheet, type Sentence } from '@/lib/research/types'
 
 // Research Agent: ask a plain question, get a sourced answer built from the app's engines.
 // Every sentence cites numbered facts; click a [n] chip to see the fact and its source.
 // Answers are automatic (no AI) unless AI prose is enabled server-side, which is labelled.
 interface Response {
-  answer: Answer & { ai?: { label: string; provider: string; model?: string; fallbackReason?: string; sentences: Sentence[] } }
+  answer: Answer & { ai?: { label: string; sentences: Sentence[] } }
   facts: Fact[]
   sources: Answer['sources']
   mode: 'automatic' | 'ai'
@@ -107,11 +106,6 @@ export default function ResearchPage() {
               <span style={{ fontSize: 9, fontWeight: 700, letterSpacing: '0.06em', padding: '0 5px', border: 'var(--bw) solid currentColor', color: data.mode === 'ai' ? 'var(--accent-text)' : 'var(--info)', borderRadius: 4 }}>
                 {data.mode === 'ai' ? 'AI' : 'AUTOMATIC'}
               </span>
-              {data.mode === 'ai' && aiProviderLabel(a.ai) && (
-                <span title={`Written by ${a.ai!.model ?? a.ai!.provider}`} style={{ fontSize: 9, fontWeight: 700, letterSpacing: '0.06em', padding: '0 5px', border: 'var(--bw) solid currentColor', color: 'var(--text-muted)', borderRadius: 4 }}>
-                  {aiProviderLabel(a.ai)}
-                </span>
-              )}
               <span style={meta}>{data.mode === 'ai' && a.ai ? a.ai.label : a.label}</span>
               {a.kind === 'answer' && <span style={{ marginLeft: 'auto' }}><DataStatusBadge status={data.dataStatus.status} asOf={data.dataStatus.asOf} source={data.dataStatus.note} /></span>}
             </div>

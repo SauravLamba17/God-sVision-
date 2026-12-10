@@ -512,7 +512,7 @@ async function live(): Promise<string[] | string> {
       const idx = ex.filter(e => e.kind === 'index')
       out.push(`${m.toUpperCase()} · ${ex.length} explanations · engine ${j.data?.computeMs} ms · request ${ms.toFixed(0)} ms · inputs ${JSON.stringify(j.data?.inputs)}`)
       const print = (e: Explanation) => {
-        out.push(`  ${formatLine(e.id, e.snapshot.changePct, e.summary)}${e.narration ? `\n      AI (${e.narration.provider}): ${e.narration.text}` : ''}`)
+        out.push(`  ${formatLine(e.id, e.snapshot.changePct, e.summary)}${e.narration ? `\n      AI: ${e.narration.text}` : ''}`)
         for (const d of e.drivers.slice(0, 3)) out.push(`      · ${d.type} ${d.score.toFixed(2)} — ${d.evidence.slice(0, 110)}${d.source.url ? ` [${d.source.name}]` : ''}`)
       }
       ;[...stocks, ...idx].forEach(print)

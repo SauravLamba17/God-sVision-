@@ -10,7 +10,8 @@ import { aiEnabled, generateText } from '@/lib/ai'
 import { reserveUser, usageUserId } from '@/lib/ai/usage'
 import { cachedAI } from '@/lib/aiCache'
 
-export interface Prose { label: string; provider: string; model: string; fallbackReason?: string; sentences: Sentence[]; generatedAt: number }
+/** Public shape: the generic AI label only — the provider/model stay in the server-side cache row and AiUsage. */
+export interface Prose { label: string; sentences: Sentence[]; generatedAt: number }
 const TTL_SECONDS = 3600
 const SYSTEM = 'You answer market research questions only from the numbered facts in the user message, following its rules exactly.'
 
@@ -36,5 +37,5 @@ export async function narrateAnswer(fs: FactSheet, userId: string, ip: string, t
   }).catch(() => null)
   if (!r) return null
   const v = validateProse(r.data.text, fs) // a cached text must still match today's facts
-  return v.ok ? { label: AI_LABEL, provider: r.data.provider, model: r.data.model, fallbackReason: r.data.fallbackReason, sentences: v.sentences, generatedAt: r.generatedAt } : null
+  return v.ok ? { label: AI_LABEL, sentences: v.sentences, generatedAt: r.generatedAt } : null
 }

@@ -13,6 +13,9 @@
  *     deleted afterwards.
  *  6. Live, LOCAL server only: a throwaway signs up via the API, then makes an AI call (mocked
  *     provider) within its caps; the account is deleted at the end (verified).
+ *  7. Users never see the provider: the AI surfaces keep the generic "AI" label and name no
+ *     provider/model; the built client bundle has none of the names; live public responses carry
+ *     no provider/model field, value or header (they stay server-side: AiUsage, /admin/health).
  */
 import crypto from 'node:crypto'
 import { PrismaClient } from '@prisma/client'
@@ -24,7 +27,8 @@ delete process.env.AI_DAILY_BUDGET_USD; delete process.env.AI_USER_DAILY_LIMIT; 
 const P = await import('../lib/ai/provider.ts')
 const { costUsd } = await import('../lib/ai/prices.ts')
 const { dataBlock, DATA_RULE, clip } = await import('../lib/ai/prompt.ts')
-const { aiProviderLabel } = await import('../lib/ai/label.ts')
+import fs from 'node:fs'
+import path from 'node:path'
 const { aiConfig } = await import('../lib/ai/config.ts')
 const { dbStore, reserveUser } = await import('../lib/ai/usage.ts')
 const { hashId } = await import('../lib/rateLimit.ts')
@@ -34,6 +38,9 @@ type Adapter = import('../lib/ai/provider.ts').Adapter
 type UsageRow = import('../lib/ai/usage.ts').UsageRow
 
 const BASE = process.env.BASE_URL ?? 'http://localhost:3001'
+// Free text from news can mention "Gemini" (the exchange) or "Anthropic"; metadata can't.
+const NAMES = /claude|anthropic|gemini|haiku|sonnet|flash-lite/i
+const MODEL_IDS = /^(claude-[a-z0-9-]+|gemini-[a-z0-9.-]+|anthropic|gemini|claude)$/i
 if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(BASE)) { console.error(`Refusing to run against ${BASE} — local servers only.`); process.exit(2) }
 let total = 0, failed = 0
 const check = (ok: boolean, label: string, detail = '') => { total++; if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${!ok && detail ? `  — ${detail}` : ''}`) }
@@ -98,7 +105,6 @@ reset()
     'Claude success: Claude text, provider + model metadata, Gemini never called', JSON.stringify(r?.meta))
   check(store.rows.length === 1 && row.provider === 'anthropic' && row.inputTokens === 1200 && row.outputTokens === 300 && Math.abs(row.costUsd - (1200 * 0.10 + 300 * 0.50) / 1e6) < 1e-12 && row.userId === 'u1' && row.feature === 'research',
     'Claude success: one usage row with tokens, real cost and the user', JSON.stringify(row))
-  check(aiProviderLabel(r?.meta) === 'Claude', 'label: "Claude"')
 }
 
 const fallbackCases: [string, unknown, RegExp][] = [
@@ -118,8 +124,8 @@ for (const [label, e, re] of fallbackCases) {
   const r = await P.generateText(req)
   const row = store.rows[0]
   check(r?.value === 'Gemini text' && r.meta.provider === 'gemini' && re.test(r.meta.fallbackReason ?? '') && calls.anthropic === 1 && calls.gemini === 1
-    && store.rows.length === 1 && row.provider === 'gemini' && re.test(row.fallbackReason ?? '') && row.costUsd === 0 && aiProviderLabel(r.meta) === 'Gemini (fallback)',
-  `Claude ${label} → Gemini, labelled "Gemini (fallback)", reason logged`, JSON.stringify({ meta: r?.meta, rows: store.rows }))
+    && store.rows.length === 1 && row.provider === 'gemini' && re.test(row.fallbackReason ?? '') && row.costUsd === 0,
+  `Claude ${label} → Gemini, fallback reason logged server-side`, JSON.stringify({ meta: r?.meta, rows: store.rows }))
 }
 
 reset(); claudeB = () => ({ hang: true });
@@ -185,7 +191,7 @@ process.env.AI_PROVIDER = 'gemini'; process.env.AI_FALLBACK = 'none'
 reset()
 {
   const r = await P.generateText(req)
-  check(r?.meta.provider === 'gemini' && !r.meta.fallbackReason && aiProviderLabel(r.meta) === 'Gemini', 'AI_PROVIDER=gemini → Gemini as main provider, labelled "Gemini" (not fallback)')
+  check(r?.meta.provider === 'gemini' && !r.meta.fallbackReason, 'AI_PROVIDER=gemini → Gemini as main provider (not logged as a fallback)')
 }
 process.env.AI_PROVIDER = 'anthropic'; process.env.AI_FALLBACK = 'gemini'
 
@@ -318,15 +324,89 @@ else {
   const res = await fetch(`${BASE}/api/auth/register`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify({ email, password: `Ai-${crypto.randomBytes(9).toString('base64url')}` }) })
   const user = await prisma.user.findUnique({ where: { email }, select: { id: true, role: true } })
   check(res.status === 200 && user?.role === 'user', 'open sign-up still works for a throwaway (no verification, no CAPTCHA)', `status ${res.status}`)
+  const password = `Ai-${crypto.randomBytes(9).toString('base64url')}`
+  if (user) await prisma.user.update({ where: { id: user.id }, data: { password: await (await import('bcryptjs')).default.hash(password, 10) } })
   if (user) {
     const gate = await reserveUser(`user:${user.id}`, ip)
     reset(); claudeB = () => ({ ok: 'Claude text' })
     const r = gate.ok ? await P.generateText({ ...req, userId: user.id }) : null
     check(gate.ok && r?.meta.provider === 'anthropic' && store.rows[0]?.userId === user.id, 'the new account makes an AI call within its daily share; usage is charged to it', JSON.stringify({ gate, meta: r?.meta }))
   }
+  if (user) await publicResponses(email, password, ip)
   await prisma.cachedData.deleteMany({ where: { OR: [user?.id, ip].filter(Boolean).map(x => ({ key: { contains: `:${hashId(x!)}:` } })) } })
   await prisma.user.deleteMany({ where: { email } })
   check((await prisma.user.count({ where: { email } })) === 0, 'throwaway deleted')
+}
+
+// ═══ 7. Users never see the provider ════════════════════════════════════════
+section('7. users never see the AI provider or model')
+{
+  const read = (f: string) => fs.readFileSync(f, 'utf8')
+  const surfaces: Record<string, RegExp> = {
+    'components/ui/WhyLine.tsx': /label: 'AI'/, 'components/panels/MarketBrain.tsx': /badge\('AI'/,
+    'app/research/page.tsx': /\? 'AI' : 'AUTOMATIC'/, 'components/terminal/AIPanel.tsx': /<span>GOD's Vision AI<\/span>/,
+  }
+  const bad = Object.entries(surfaces).filter(([f, ai]) => !ai.test(read(f)) || NAMES.test(read(f).replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')))
+  check(bad.length === 0 && !fs.existsSync('lib/ai/label.ts'), 'AI surfaces (why lines, Market Brain, research, ⚡ panel) keep the generic "AI" label and name no provider/model', bad.map(([f]) => f).join(', '))
+  const files: string[] = []
+  const walk = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else if (/\.(js|css|html|json)$/.test(e.name)) files.push(f) } }
+  if (fs.existsSync('.next/static')) walk('.next/static')
+  const hits = files.flatMap(f => (read(f).match(new RegExp(NAMES.source, 'gi')) ?? []).map(m => `${path.basename(f)}:${m}`))
+  check(files.length > 0 && hits.length === 0, `built client bundle (${files.length} files in .next/static) contains no provider/model name`, files.length ? hits.slice(0, 8).join(' ') : 'no build — run npm run build first')
+}
+
+/** Provider/model metadata in a public JSON body: fields on AI objects, aiMeta, or a bare provider/model id value. */
+function metadataLeaks(data: unknown): string[] {
+  const out: string[] = []
+  const walk = (o: unknown, at: string) => {
+    if (Array.isArray(o)) o.forEach((x, i) => walk(x, `${at}[${i}]`))
+    else if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) {
+      if (k === 'aiMeta' || (/^(provider|model|fallbackReason)$/.test(k) && /\.(ai|narration)$/.test(at))) out.push(`${at}.${k}`)
+      walk(v, `${at}.${k}`)
+    } else if (typeof o === 'string' && MODEL_IDS.test(o)) out.push(`${at} = ${o}`)
+  }
+  walk(data, '$')
+  return out
+}
+{
+  // The checker itself catches each kind of leak (so a clean live run means something even with AI off).
+  const caught = [
+    { data: { explanations: { AMD: { narration: { text: 't', provider: 'x' } } } } },
+    { brain: { narration: { text: 't', model: 'm' } } }, { data: { ai: { verdict: 'HOLD' }, aiMeta: {} } },
+    { answer: { ai: { label: 'AI', fallbackReason: 'timeout' } } }, { anything: 'claude-haiku-5-5' },
+  ].map(f => metadataLeaks(f).length > 0)
+  const clean = metadataLeaks({ data: { explanations: { X: { narration: { text: 'Gemini exchange headline', generatedAt: 1, snapshot: {} } } } }, answer: { ai: { label: 'Written by AI', sentences: [] } } })
+  check(caught.every(Boolean) && clean.length === 0, 'leak checker flags provider/model fields, aiMeta and model ids, but not headlines that merely mention a name', JSON.stringify({ caught, clean }))
+}
+
+/** Signs the throwaway in and checks every public AI route's headers and JSON for provider data. */
+async function publicResponses(email: string, password: string, ip: string) {
+  let jar = ''
+  const req = async (p: string, init: RequestInit = {}) => {
+    const r = await fetch(BASE + p, { ...init, redirect: 'manual', headers: { ...(init.headers as Record<string, string> ?? {}), cookie: jar, 'x-forwarded-for': ip } })
+    for (const c of r.headers.getSetCookie()) { const kv = c.split(';')[0]; if (kv.split('=')[1]) jar += (jar ? '; ' : '') + kv }
+    return r
+  }
+  const { csrfToken } = await (await req('/api/auth/csrf')).json()
+  await req('/api/auth/callback/credentials', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ csrfToken, email, password, json: 'true' }) })
+  const json = { 'content-type': 'application/json' }
+  const routes: [string, RequestInit?][] = [
+    ['/api/why/us'], ['/api/brain/us'], ['/api/analyst/stock?ticker=MSFT&market=US'],
+    ['/api/research', { method: 'POST', headers: json, body: JSON.stringify({ question: 'why is Microsoft moving this week', market: 'US' }) }],
+    ['/api/ai/analyze', { method: 'POST', headers: json, body: JSON.stringify({ ticker: 'Test panel', data: [{ name: 'Bitcoin', change24h: -1.2 }], mode: 'USA' }) }],
+  ]
+  const leaks: string[] = []
+  let signedIn = false
+  for (const [p, init] of routes) {
+    const r = await req(p, init)
+    if (p === '/api/why/us') signedIn = r.status === 200
+    for (const [k, v] of r.headers) if (/^x-ai-/i.test(k) || NAMES.test(v)) leaks.push(`${p} header ${k}`)
+    const body = await r.text()
+    let data: unknown = null
+    try { data = JSON.parse(body) } catch { /* a streamed brief is plain text: no metadata in it */ }
+    leaks.push(...metadataLeaks(data).map(l => `${p} ${l}`))
+  }
+  check(signedIn && leaks.length === 0, 'public responses (why, Market Brain, analyst, research, ⚡ brief): no provider/model field, value or X-AI-* header', signedIn ? [...new Set(leaks)].slice(0, 8).join(' | ') : 'sign-in failed')
 }
 
 P._setDepsForTest()
