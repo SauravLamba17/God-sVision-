@@ -3,7 +3,7 @@
  *
  *  1. Units: email normalisation, feed-link sanitising, push-host allowlist,
  *     AI limit keys, sign-up limit value, pre-commit secret scanner.
- *  2. DB: the lowercase-email CHECK constraint; the AI quota (per user, per IP,
+ *  2. DB: the lowercase-email CHECK constraint; the AI quota (per user, per IP;
  *     global cap) against throwaway counters that are deleted afterwards.
  *  3. Live, LOCAL server only (npm run build && npm run start):
  *     throwaway sign-up via the API (mixed case → stored lowercase, role user),
@@ -22,7 +22,8 @@ const { normalizeEmail } = await import('../lib/email.ts')
 const { safeHttpUrl } = await import('../lib/safeUrl.ts')
 const { isKnownPushEndpoint } = await import('../lib/pushHosts.ts')
 const { LIMITS, hashId } = await import('../lib/rateLimit.ts')
-const { reserveOnDemand, DAILY_CAP } = await import('../lib/gemini.ts')
+const { reserveUser } = await import('../lib/ai/usage.ts')
+const { aiConfig } = await import('../lib/ai/config.ts')
 const { hashResetToken } = await import('../lib/resetToken.ts')
 const { scanText, envValues, blockedPath } = await import('./secret-scan-staged.mjs')
 
@@ -75,6 +76,7 @@ check(okHosts.every(isKnownPushEndpoint), 'push allowlist accepts FCM, Mozilla, 
 check(badHosts.every(h => !isKnownPushEndpoint(h)), 'push allowlist rejects other hosts, http, ports, userinfo, look-alikes', badHosts.filter(isKnownPushEndpoint).join(' | '))
 
 check(LIMITS.aiUser('user:abc').id === LIMITS.aiUser('abc').id, "AI per-user limit: 'user:<id>' and '<id>' are one bucket")
+check(process.env.AI_USER_DAILY_LIMIT !== undefined || (LIMITS.aiUser('abc').max === 20 && LIMITS.aiIp('1.2.3.4').max === 20), 'AI per-user and per-IP limits default to 20/day', `${LIMITS.aiUser('abc').max}/${LIMITS.aiIp('1.2.3.4').max}`)
 check(LIMITS.registerIp('x').max === 20 && LIMITS.registerIp('x').windowSec === 3600, 'sign-up limit is 20 per hour per IP')
 check(LIMITS.signInEmail(' A@B.COM ').id === 'a@b.com', 'sign-in email limit keys on the normalised email')
 
@@ -93,27 +95,25 @@ section('2. database')
 const upper = await prisma.user.create({ data: { email: `${PREFIX}-UPPER@example.com` } }).then(() => 'stored', e => (e as Error).message)
 check(upper !== 'stored' && /User_email_lowercase|check constraint/i.test(upper), 'DB CHECK rejects a non-lowercase email (even bypassing the app)', upper.slice(0, 120))
 
-// AI quota against throwaway counters: test-only global key prefix, unique users/IPs.
-const budgetPrefix = `gv_test_budget_${RUN}`
-const u1 = `${PREFIX}-ai-u1`, u2 = `${PREFIX}-ai-u2`, u3 = `${PREFIX}-ai-u3`, u4 = `${PREFIX}-ai-u4`
-const ipA = `ai-${RUN}-a`, ipB = `ai-${RUN}-b`, ipC = `ai-${RUN}-c`, ipD = `ai-${RUN}-d`
+// AI quota against throwaway counters: unique users/IPs, deleted afterwards. The global
+// Claude USD budget and the Gemini cap are tested with mocks in scripts/ai-test.ts.
+const CAP = aiConfig().userDailyLimit
+const u1 = `${PREFIX}-ai-u1`, u2 = `${PREFIX}-ai-u2`
+const ipA = `ai-${RUN}-a`, ipB = `ai-${RUN}-b`
 const results: string[] = []
-const take = async (u: string, ip: string) => { const r = await reserveOnDemand(u, ip, budgetPrefix); results.push(r.ok ? 'ok' : r.reason); return r }
+const take = async (u: string, ip: string) => { const r = await reserveUser(u, ip); results.push(r.ok ? 'ok' : r.reason); return r }
 try {
-  for (let i = 0; i < 4; i++) await take(i % 2 ? `user:${u1}` : u1, ipA)            // 4 for u1 (both id spellings)
-  const fifth = await take(u1, ipB)                                                    // u1's 5th, other IP
-  check(!fifth.ok && fifth.reason === 'user', 'AI quota: a 5th call for the same user is refused (per-user share 4/day)', JSON.stringify(fifth))
-  const sameIp = await take(u2, ipA)                                                   // new user, same IP
-  check(!sameIp.ok && sameIp.reason === 'user', 'AI quota: a new account from the same IP is refused (per-IP share 4/day)', JSON.stringify(sameIp))
-  for (let i = 0; i < 4; i++) await take(u3, ipC)                                       // global: 4 + 4 = 8
-  const ninth = await take(u4, ipD)
-  check(!ninth.ok && ninth.reason === 'global', `AI quota: the global cap (${DAILY_CAP.ondemand}/day) stops a fresh user once spent`, JSON.stringify(ninth))
-  check(results.filter(r => r === 'ok').length === DAILY_CAP.ondemand, `AI quota: exactly ${DAILY_CAP.ondemand} calls granted in total`, results.join(','))
+  for (let i = 0; i < CAP; i++) await take(i % 2 ? `user:${u1}` : u1, ipA)          // CAP for u1 (both id spellings)
+  check(results.every(r => r === 'ok'), `AI quota: ${CAP} calls in a day are allowed for one user (AI_USER_DAILY_LIMIT)`, results.join(','))
+  const over = await take(u1, ipB)                                                    // u1's CAP+1th, other IP
+  check(!over.ok && over.reason === 'user', `AI quota: call ${CAP + 1} for the same user is refused (per-user ${CAP}/day)`, JSON.stringify(over))
+  const sameIp = await take(u2, ipA)                                                 // new user, same IP
+  check(!sameIp.ok && sameIp.reason === 'user', `AI quota: a new account from the same IP is refused (per-IP ${CAP}/day)`, JSON.stringify(sameIp))
 } finally {
-  const ids = [u1, u2, u3, u4, ipA, ipB, ipC, ipD].map(hashId)
-  await prisma.cachedData.deleteMany({ where: { OR: [{ key: { startsWith: budgetPrefix } }, ...ids.map(h => ({ key: { contains: `:${h}:` } }))] } })
+  const ids = [u1, u2, ipA, ipB].map(hashId)
+  await prisma.cachedData.deleteMany({ where: { OR: ids.map(h => ({ key: { contains: `:${h}:` } })) } })
 }
-check((await prisma.cachedData.count({ where: { key: { startsWith: budgetPrefix } } })) === 0, 'AI quota test counters cleaned up (real budget untouched)')
+check((await prisma.cachedData.count({ where: { OR: [u1, u2, ipA, ipB].map(hashId).map(h => ({ key: { contains: `:${h}:` } })) } })) === 0, 'AI quota test counters cleaned up')
 
 // ═══ 3. Live ═════════════════════════════════════════════════════════════════
 section('3. live (local server)')

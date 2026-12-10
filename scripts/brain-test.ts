@@ -339,6 +339,13 @@ const render = (b: Brain) => { const t = renderBrain(b); allTexts.push(t.summary
   }
   check('AI prose: accepts evidence-only prose; rejects causes, numbers, predictions and new entities',
     verdicts.good && !verdicts.cause && !verdicts.number && !verdicts.predict && !verdicts.newEntity, JSON.stringify(verdicts))
+  // The rate's own name has digits ("US 10-year yield", lib/evidence/context.ts); a date or a level still rejects.
+  const rates = {
+    name: validBrainNarration('US stocks are higher in today\'s session, with the S&P 500 up and the 10-year yield lower alongside the advance.', b, t),
+    date: validBrainNarration('US stocks are higher in today\'s session, with the S&P 500 up on December 9 and most sector funds advancing.', b, t),
+    level: validBrainNarration('US stocks are higher in today\'s session, with the S&P 500 up and the 10-year yield near 4.1 alongside it.', b, t),
+  }
+  check('AI prose: the "10-year yield" name is allowed; a date or a yield level is still rejected', rates.name && !rates.date && !rates.level, JSON.stringify(rates))
 }
 
 // ── 5. Staleness ─────────────────────────────────────────────────────────────
