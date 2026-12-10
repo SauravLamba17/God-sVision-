@@ -17,10 +17,12 @@ export function narrationInput(b: Brain, t: BrainText): BrainNarrationInput {
   return { market: b.market, summary: t.summary, sections: t.sections }
 }
 
-/** Names from the evidence that legitimately contain digits ("S&P 500", "Nifty 50", "Russell 2000"). */
+/** Names from the evidence that legitimately contain digits ("S&P 500", "Nifty 50", "US 10-year yield"). Longest first. */
 function numberedNames(b: Brain): string[] {
   const names = [...b.state.indices, ...b.sectors.strongest, ...b.sectors.weakest].map(q => q.name)
-  return [...names, 'S&P 500', 'Nifty 50', 'Russell 2000', 'Nasdaq-100'].filter(n => /\d/.test(n))
+  // The rate names come from lib/evidence/context.ts (^TNX / ^IRX).
+  return [...names, 'S&P 500', 'Nifty 50', 'Russell 2000', 'Nasdaq-100', 'US 10-year yield', '10-year yield', '10-year', 'US 3-month yield', '3-month yield', '3-month']
+    .filter(n => /\d/.test(n)).sort((a, b) => b.length - a.length)
 }
 
 export function validBrainNarration(text: unknown, b: Brain, t: BrainText): text is string {

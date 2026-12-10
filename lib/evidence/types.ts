@@ -35,7 +35,8 @@ export interface Driver {
 /** The live move an explanation was computed against. */
 export interface Snapshot { symbol: string; price: number | null; changePct: number; at: number; marketTime?: number | null }
 
-export interface Narration { text: string; provider: string; generatedAt: number; snapshot: Snapshot }
+/** provider: 'anthropic' | 'gemini' (older cached rows: 'Gemini'); fallbackReason set when Gemini served because Claude couldn't. */
+export interface Narration { text: string; provider: string; model?: string; fallbackReason?: string; generatedAt: number; snapshot: Snapshot }
 
 export interface Explanation {
   id: string                // the symbol the UI keys on (AAPL, RELIANCE.NS, ^GSPC)

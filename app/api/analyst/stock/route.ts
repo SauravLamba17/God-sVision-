@@ -1,5 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { geminiGenerate } from '@/lib/gemini'
+import * as z4 from 'zod/v4'
+import { aiEnabled, generateJSON, type AIMeta } from '@/lib/ai'
+import { reserveUser, usageUserId } from '@/lib/ai/usage'
+import { dataBlock } from '@/lib/ai/prompt'
 import { cachedAI } from '@/lib/aiCache'
 import { NextRequest, NextResponse } from 'next/server'
 import { getCache, setCache } from '@/lib/cache'
@@ -13,10 +16,8 @@ import { arrow } from '@/lib/format'
 
 const Query = z.object({ ticker: tickerSchema, market: z.string().trim().toUpperCase().pipe(z.enum(['US', 'IN'])).default('IN') })
 
-// Per-ticker snapshot + Gemini; cold path can run tens of seconds.
+// Per-ticker snapshot + AI (Claude Sonnet → Gemini); cold path can run tens of seconds.
 export const maxDuration = 60
-
-const KEY_VALID = () => !!process.env.GEMINI_API_KEY
 
 function simpleScore(s: StockSnapshot): number {
   let score = 0
@@ -39,7 +40,9 @@ function ruleBasedVerdict(s: StockSnapshot, news: { title: string }[]) {
 }
 
 const SYSTEM_PROMPT = `You are GOD's VISION ANALYST, a senior quantitative analyst. You will receive one stock's full technical snapshot and recent headlines.
-Respond with ONLY valid JSON (no markdown fences): { "analysis": string (150-220 words, data-driven, terminal-style prose, no bullet points), "verdict": "BUY"|"SELL"|"HOLD", "confidence": number (0-100) }.`
+Respond with JSON: { "analysis": string (150-220 words, data-driven, terminal-style prose, no bullet points), "verdict": "BUY"|"SELL"|"HOLD", "confidence": number (0-100) }.
+Quote only numbers that appear in the snapshot.`
+const VerdictSchema = z4.object({ analysis: z4.string(), verdict: z4.enum(['BUY', 'SELL', 'HOLD']), confidence: z4.number() })
 
 export async function GET(req: NextRequest) {
   // Validated: the ticker becomes a cache key and an AI-cache key, so free-form
@@ -77,22 +80,30 @@ export async function GET(req: NextRequest) {
 
     type Verdict = { analysis: string; verdict: string; confidence: number }
     let ai: Verdict | null = null
-    // Was labelled 'live' even when Gemini failed and the rule-based verdict
-    // was shown. 'ai-stale' = last good AI verdict (quota used up).
+    // Was labelled 'live' even when the AI failed and the rule-based verdict
+    // was shown. 'ai-stale' = last good AI verdict (budget used up / providers down).
     let source: 'live' | 'ai-stale' | 'rules' = 'rules'
     let aiGeneratedAt: number | null = null
+    let aiMeta: AIMeta | null = null
 
-    if (KEY_VALID()) {
-      // On-demand: per ticker, cached globally for 6h; counts against the
-      // on-demand share of the daily Gemini budget (lib/gemini.ts).
-      const cachedVerdict = await cachedAI<Verdict>(`ai:analyst-stock:${market}:${ticker.toUpperCase().slice(0, 20)}`, 6 * 3600, async () => {
+    if (aiEnabled()) {
+      // On-demand: per ticker, cached globally for 6h; a cache miss costs the asking user one
+      // of their daily AI requests (lib/ai/usage reserveUser), then Claude Sonnet → Gemini.
+      const cachedVerdict = await cachedAI<Verdict & { meta: AIMeta }>(`ai:analyst-stock:v2:${market}:${ticker.toUpperCase().slice(0, 20)}`, 6 * 3600, async () => {
+        const gate = await reserveUser(uid, clientIp(req))
+        if (!gate.ok) throw new Error('Per-user daily AI limit reached')
         const { candles, ...snapshotForPrompt } = snapshot
-        const userPrompt = `Stock snapshot:\n${JSON.stringify(snapshotForPrompt, null, 1)}\n\nRecent headlines:\n${JSON.stringify(news.map(n => n.title), null, 1)}\n\nProduce the verdict JSON now.`
-        const text = await geminiGenerate(userPrompt, SYSTEM_PROMPT, 'ondemand', uid, clientIp(req))
-        return JSON.parse(text.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim())
+        const r = await generateJSON({
+          feature: 'analyst', system: SYSTEM_PROMPT, maxTokens: 2500, userId: usageUserId(uid),
+          prompt: `${dataBlock('stock-snapshot', snapshotForPrompt, 10_000)}\n\n${dataBlock('recent-headlines', news.map(n => n.title), 3000)}\n\nProduce the verdict JSON now.`,
+        }, VerdictSchema)
+        if (!r) throw new Error('AI verdict unavailable')
+        return { ...r.value, confidence: Math.max(0, Math.min(100, Math.round(r.value.confidence))), meta: r.meta }
       })
       if (cachedVerdict) {
-        ai = cachedVerdict.data
+        const { meta, ...verdict } = cachedVerdict.data
+        ai = verdict
+        aiMeta = meta
         source = cachedVerdict.stale ? 'ai-stale' : 'live'
         aiGeneratedAt = cachedVerdict.generatedAt
       }
@@ -101,7 +112,8 @@ export async function GET(req: NextRequest) {
 
     // Curated Entity Graph links (static reference data, no I/O).
     const connections = connectionsFor(ticker)
-    const result = { snapshot, news, optionsChain, fundamentals, ai, connections, generatedAt: Date.now(), aiGeneratedAt, aiStale: source === 'ai-stale' }
+    // aiMeta: which provider/model wrote `ai` (null = rule-based). The deep dive itself is unchanged.
+    const result = { snapshot, news, optionsChain, fundamentals, ai, aiMeta, connections, generatedAt: Date.now(), aiGeneratedAt, aiStale: source === 'ai-stale' }
     await setCache(cacheKey, result, 300)
     return NextResponse.json({ data: result, source })
   } catch (err) {

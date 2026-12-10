@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/prisma'
 
-// Global cache for Gemini outputs. Postgres (CachedData) rather than lib/cache:
+// Global cache for AI outputs. Postgres (CachedData) rather than lib/cache:
 // that one falls back to per-instance memory when Upstash isn't configured,
 // so every cold instance would spend free-tier quota again.
 export interface AIResult<T> { data: T; generatedAt: number; stale: boolean }
@@ -9,8 +9,8 @@ export interface AIResult<T> { data: T; generatedAt: number; stale: boolean }
 // failing key (quota spent, 503) re-tries on every cache miss and drains the
 // daily budget other features need.
 const RETRY_BACKOFF_MS = 30 * 60 * 1000
-// Keys that failed with nothing cached yet (per instance; the budget cap in
-// lib/gemini.ts is the global backstop).
+// Keys that failed with nothing cached yet (per instance; the provider layer's
+// USD budget and Gemini cap are the global backstop).
 const failedAt = new Map<string, number>()
 
 /**
